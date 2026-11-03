@@ -1,4 +1,4 @@
-import { BookOpen, Boxes, Computer, ExternalLink, Package, Server } from 'lucide-react'
+import { BookOpen, Boxes, Computer, Package, Server } from 'lucide-react'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
 import nebiMark from '@/assets/nebi-mark.svg'
 import { HelpMenu } from '@/components/HelpMenu'
@@ -12,7 +12,10 @@ const ITEM = 'h-full rounded-none'
 const UNDERLINE =
   "after:absolute after:right-2 after:bottom-0 after:left-2 after:h-0.5 after:bg-primary after:content-['']"
 
-/** Nebi client header (Figma `Navigation / MenuBar` 2015:24936), built on the NDS header recipe. */
+/**
+ * Nebi client header (Figma `Navigation / MenuBar` 2015:24936), built on the NDS header recipe.
+ * Docs lives in the Help menu, not the nav (Nebi meeting 2026-11-02).
+ */
 export function AppHeader() {
   const { pathname } = useLocation()
   const navigate = useNavigate()
@@ -61,17 +64,6 @@ export function AppHeader() {
           className={cn(ITEM, pathname.startsWith('/jobs/') && UNDERLINE)}
         >
           Jobs
-        </NavLink>
-        <NavLink
-          // Real docs URL not confirmed yet; the repo README stands in.
-          render={<a href="https://github.com/nebari-dev/nebi" target="_blank" rel="noreferrer" />}
-          className={ITEM}
-        >
-          <span className="inline-flex items-center gap-1.5">
-            Docs
-            <ExternalLink className="size-4" aria-hidden />
-            <span className="sr-only">(opens in a new tab)</span>
-          </span>
         </NavLink>
       </MenuBarNav>
       <MenuBarActions className="gap-2">

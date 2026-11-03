@@ -372,6 +372,7 @@ function EnvironmentSpec({ project, version: v }: { project: Project; version: V
   const [platform, setPlatform] = useState(v.platforms[0])
   const [tomlOpen, setTomlOpen] = useState(false)
   const resolved = useMemo(() => resolve(v.requested), [v])
+  const resolvedVersion = useMemo(() => new Map(resolved.map((p) => [p.name, p.version])), [resolved])
   const q = query.trim().toLowerCase()
   const requestedRows = v.requested.filter((p) => p.name.includes(q))
   const resolvedRows = resolved.filter((p) => p.name.includes(q))
@@ -417,7 +418,7 @@ function EnvironmentSpec({ project, version: v }: { project: Project; version: V
           <div className="flex items-end justify-between gap-2 border-border border-b pb-1.5">
             <TabsList variant="underline" className="border-0">
               <TabsTab value="requested">Specified ({v.requested.length})</TabsTab>
-              <TabsTab value="resolved">Resolved ({resolved.length})</TabsTab>
+              <TabsTab value="resolved">All Resolved ({resolved.length})</TabsTab>
               <TabsIndicator />
             </TabsList>
             <div className="flex items-center gap-2">
@@ -465,6 +466,8 @@ function EnvironmentSpec({ project, version: v }: { project: Project; version: V
                 <TableRow>
                   <TableHead>Name</TableHead>
                   <TableHead>Version constraint</TableHead>
+                  {/* Figma 2898:9796: what each constraint resolved to on this machine's platform. */}
+                  <TableHead>Resolved version</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
@@ -472,9 +475,10 @@ function EnvironmentSpec({ project, version: v }: { project: Project; version: V
                   <TableRow key={p.name}>
                     <TableCell className="h-10 py-2">{p.name}</TableCell>
                     <TableCell className="h-10 py-2">{p.constraint}</TableCell>
+                    <TableCell className="h-10 py-2">{resolvedVersion.get(p.name) ?? '—'}</TableCell>
                   </TableRow>
                 ))}
-                {requestedRows.length === 0 && <EmptyRow cols={2} query={query} />}
+                {requestedRows.length === 0 && <EmptyRow cols={3} query={query} />}
               </TableBody>
             </Table>
           </TabsPanel>

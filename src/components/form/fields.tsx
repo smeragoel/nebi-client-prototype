@@ -168,8 +168,12 @@ export function PlatformsField({
   )
 }
 
-/** Match-spec operators for the add row. The version is left blank to allow any version. */
+/**
+ * Match-spec operators for the add row and package rows (Figma 3298:20315). "None" adds no operator, so the
+ * version is used as written ("3.11.*"); a blank version allows any version.
+ */
 const VERSION_OPERATORS = [
+  ['none', 'the version as written'],
   ['>=', 'at least'],
   ['==', 'exactly'],
   ['<=', 'at most'],
@@ -179,6 +183,30 @@ const VERSION_OPERATORS = [
   ['~=', 'compatible with'],
 ] as const
 type VersionOperator = (typeof VERSION_OPERATORS)[number][0]
+
+const operatorLabel = (op: VersionOperator) => (op === 'none' ? 'None' : op)
+
+/** Builds the stored match spec. An operator typed into the version (e.g. "<2") wins over the select. */
+function buildConstraint(op: VersionOperator, version: string) {
+  const t = version.trim()
+  if (!t) return '*'
+  if (/^[<>=!~]/.test(t) || op === 'none') return t
+  return `${op}${t}`
+}
+
+function OperatorOptions() {
+  return VERSION_OPERATORS.map(([op, meaning]) => (
+    <SelectItem key={op} value={op}>
+      <span className={op === 'none' ? 'shrink-0' : 'w-6 shrink-0 font-mono'}>{operatorLabel(op)}</span>
+      <span className="text-muted-foreground">{meaning}</span>
+    </SelectItem>
+  ))
+}
+
+/* Shared column grid (Figma 01f): Package name = Name column, operator + version = Version constraint
+   column, Add package = actions column. */
+const NAME_COL = 'w-[200px]'
+const ACTIONS_COL = 'w-[138px]'
 
 /**
  * The add row + packages table that fill the Packages section. The section's intro carries the
@@ -213,9 +241,7 @@ export function PackagesEditor({
       pkgRef.current?.focus()
       return
     }
-    const version = constraint.trim()
-    // An operator typed into the field (e.g. "<2" or "3.11.*" with "==") wins over the dropdown.
-    const c = !version ? '*' : /^[<>=!~]/.test(version) ? version : `${operator}${version}`
+    const c = buildConstraint(operator, constraint)
     const exists = requested.some((p) => p.name === n)
     onChange(exists ? requested.map((p) => (p.name === n ? { name: n, constraint: c } : p)) : [...requested, { name: n, constraint: c }])
     if (exists) toast.add({ title: `Updated ${n}`, description: `Version constraint is now ${c}.` })
@@ -235,9 +261,9 @@ export function PackagesEditor({
   return (
     <div className="flex flex-col gap-4">
       <div className="flex flex-col gap-2">
-        {/* Figma 3017:15835: Package name · operator (no label of its own) · Version · Add package. */}
+        {/* Figma 3287:18720: Package name · Version (the label covers operator + number) · Add package. */}
         <div className="flex items-end gap-2">
-          <Field invalid={!!error} className="w-[200px] shrink-0 gap-1">
+          <Field invalid={!!error} className={`${NAME_COL} shrink-0 gap-1`}>
             <FieldLabel className="text-foreground">Package name</FieldLabel>
             <Input
               ref={pkgRef}
@@ -252,31 +278,32 @@ export function PackagesEditor({
               spellCheck={false}
             />
           </Field>
-          <Select value={operator} onValueChange={(v) => v && setOperator(v as VersionOperator)}>
-            <SelectTrigger className="w-20 shrink-0" aria-label="Version operator">
-              <SelectValue>{(v: VersionOperator) => v}</SelectValue>
-            </SelectTrigger>
-            <SelectContent align="start" className="min-w-48">
-              {VERSION_OPERATORS.map(([op, meaning]) => (
-                <SelectItem key={op} value={op}>
-                  <span className="w-6 shrink-0 font-mono">{op}</span>
-                  <span className="text-muted-foreground">{meaning}</span>
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
           <Field className="min-w-0 flex-1 gap-1">
-            <FieldLabel className="text-foreground">Version</FieldLabel>
-            <Input
-              value={constraint}
-              onChange={(e) => setConstraint(e.target.value)}
-              onKeyDown={onEnter}
-              placeholder="e.g. 1.0"
-              autoComplete="off"
-              spellCheck={false}
-            />
+            <FieldLabel id={`${labelledBy}-version`} className="text-foreground">
+              Version
+            </FieldLabel>
+            <div className="flex gap-2">
+              <Select value={operator} onValueChange={(v) => v && setOperator(v as VersionOperator)}>
+                <SelectTrigger className="w-20 shrink-0" aria-label="Version operator">
+                  <SelectValue>{(v: VersionOperator) => operatorLabel(v)}</SelectValue>
+                </SelectTrigger>
+                <SelectContent align="start" className="min-w-56">
+                  <OperatorOptions />
+                </SelectContent>
+              </Select>
+              <Input
+                value={constraint}
+                onChange={(e) => setConstraint(e.target.value)}
+                onKeyDown={onEnter}
+                placeholder="e.g. 1.0"
+                aria-labelledby={`${labelledBy}-version`}
+                autoComplete="off"
+                spellCheck={false}
+                className="min-w-0 flex-1"
+              />
+            </div>
           </Field>
-          <Button type="button" variant="secondary" size="lg" className="h-8 shrink-0" onClick={add}>
+          <Button type="button" variant="secondary" size="lg" className="h-8 w-[130px] shrink-0" onClick={add}>
             <Plus />
             Add package
           </Button>
@@ -291,9 +318,9 @@ export function PackagesEditor({
       <Table aria-labelledby={labelledBy}>
         <TableHeader>
           <TableRow>
-            <TableHead>Name</TableHead>
+            <TableHead className={NAME_COL}>Name</TableHead>
             <TableHead>Version constraint</TableHead>
-            <TableHead className="w-20">
+            <TableHead className={ACTIONS_COL}>
               <span className="sr-only">Actions</span>
             </TableHead>
           </TableRow>
@@ -320,11 +347,11 @@ export function PackagesEditor({
   )
 }
 
-/** Splits a stored match spec into the row's operator and version. A bare version ("3.11.*") means exactly. */
+/** Splits a stored match spec into the row's operator and version. No operator ("3.11.*", "*") reads as None. */
 function splitConstraint(constraint: string): [VersionOperator, string] {
-  if (constraint === '*' || !constraint) return ['>=', '']
-  const op = VERSION_OPERATORS.find(([o]) => constraint.startsWith(o))?.[0]
-  return op ? [op, constraint.slice(op.length)] : ['==', constraint]
+  if (constraint === '*' || !constraint) return ['none', '']
+  const op = VERSION_OPERATORS.find(([o]) => o !== 'none' && constraint.startsWith(o))?.[0]
+  return op ? [op, constraint.slice(op.length)] : ['none', constraint]
 }
 
 /**
@@ -343,12 +370,8 @@ function PackageRow({
 }) {
   const [operator, version] = splitConstraint(pkg.constraint)
   const [draft, setDraft] = useState(version)
-  const build = (op: VersionOperator, v: string) => {
-    const t = v.trim()
-    return !t ? '*' : /^[<>=!~]/.test(t) ? t : `${op}${t}`
-  }
   const commit = () => {
-    const next = build(operator, draft)
+    const next = buildConstraint(operator, draft)
     if (next !== pkg.constraint) onChange(next)
     setDraft(splitConstraint(next)[1])
   }
@@ -356,19 +379,14 @@ function PackageRow({
   return (
     <TableRow>
       <TableCell className="h-10 py-2">{pkg.name}</TableCell>
-      <TableCell className="h-10 py-1">
-        <div className="flex max-w-[336px] items-center gap-2">
-          <Select value={operator} onValueChange={(v) => v && onChange(build(v as VersionOperator, draft))}>
+      <TableCell className="h-10 py-1 pr-0 pl-2">
+        <div className="flex items-center gap-2">
+          <Select value={operator} onValueChange={(v) => v && onChange(buildConstraint(v as VersionOperator, draft))}>
             <SelectTrigger className="w-20 shrink-0" aria-label={`Version operator for ${pkg.name}`}>
-              <SelectValue>{(v: VersionOperator) => v}</SelectValue>
+              <SelectValue>{(v: VersionOperator) => operatorLabel(v)}</SelectValue>
             </SelectTrigger>
-            <SelectContent align="start" className="min-w-48">
-              {VERSION_OPERATORS.map(([op, meaning]) => (
-                <SelectItem key={op} value={op}>
-                  <span className="w-6 shrink-0 font-mono">{op}</span>
-                  <span className="text-muted-foreground">{meaning}</span>
-                </SelectItem>
-              ))}
+            <SelectContent align="start" className="min-w-56">
+              <OperatorOptions />
             </SelectContent>
           </Select>
           <Input
