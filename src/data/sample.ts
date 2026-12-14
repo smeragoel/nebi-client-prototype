@@ -10,6 +10,7 @@ export type Person = { name: string; initials: string }
 
 export const ME: Person = { name: 'Sam Garcia', initials: 'SG' }
 export const ALEX: Person = { name: 'Alex Kim', initials: 'AK' }
+export const PRIYA: Person = { name: 'Priya Shah', initials: 'PS' }
 
 export type RequestedPackage = { name: string; constraint: string }
 
@@ -24,7 +25,13 @@ export type ResolvedPackage = {
 export type Publication = { registry: string; repository: string; tag: string }
 
 export type Version = {
+  /**
+   * Internal position in the project's chain, used only to order and key versions. Never shown: versions have no
+   * numbers since nebi#702 (2026-11-30). People see the description, the tags and the 7-character ID.
+   */
   number: number
+  /** First 7 characters of the version hash (nebi#702). */
+  id: string
   description: string
   author: Person
   /** Days before today. Drives the rail's relative-time groups and the full date. */
@@ -36,6 +43,8 @@ export type Version = {
   publications: Publication[]
   /** Made in this session: the meta line says "just now" instead of a date. */
   justNow?: boolean
+  /** Made today: the row says "2 h ago" instead of a date. */
+  hoursAgo?: number
 }
 
 export type Project = {
@@ -44,9 +53,16 @@ export type Project = {
   path: string
   /** Versions on this machine, oldest first. */
   versions: Version[]
-  /** Versions only on the server (newer than anything local). */
+  /** Versions only on the server, not downloaded yet. Newer server versions are pulled automatically (nebi#739). */
   serverOnly: Version[]
-  /** Highest version number the server has. */
+  /**
+   * True when this machine's unpushed versions aren't based on the server's latest (nebi#731). Nothing is pulled
+   * then: `serverOnly` is listed on a second line in the rail until the person chooses Keep mine or Use the server's.
+   */
+  split?: boolean
+  /** A tag someone else moved on the server since this machine last synced (nebi#731 Tags). Pushing it asks first. */
+  serverTagMove?: { tag: string; on: string; by: Person; when: string }
+  /** Position of the server's latest version in `versions` (the base of any unpushed versions). */
   serverVersion: number | null
   installedVersion: number | null
   /** Shown muted with a history icon when nothing is installed. */
@@ -54,8 +70,10 @@ export type Project = {
   /** Size on disk. Stored per project, not per version. */
   size: string | null
   remotes: string[]
-  /** Name on the server, when it was pulled under a different local name. */
+  /** Name on the server, when it was imported under a different local name. */
   serverName?: string
+  /** What the last refresh found for the link (nebi#739 Q7): the server project was deleted, or it's no longer shared. */
+  serverLink?: 'gone' | 'denied'
 }
 
 const PLATFORMS = ['linux-64', 'linux-aarch64']
@@ -79,19 +97,19 @@ export function project1History(): Version[] {
 
   const common = { platforms: PLATFORMS, author: ME }
   return [
-    { ...common, number: 1, description: 'First version', ageDays: 136, tags: [], channels: ['conda-forge'], requested: v1, publications: [] },
-    { ...common, number: 2, description: 'Added pandas and rich for reporting', ageDays: 128, tags: [], channels: ['conda-forge'], requested: v2, publications: [] },
+    { ...common, number: 1, id: 'c73e19a', description: 'Initial project creation', ageDays: 136, tags: [], channels: ['conda-forge'], requested: v1, publications: [] },
+    { ...common, number: 2, id: '5b0c6ef', description: 'Manual snapshot', ageDays: 128, tags: [], channels: ['conda-forge'], requested: v2, publications: [] },
     {
-      ...common, number: 3, description: 'Added scikit-learn for the baseline model', ageDays: 104, tags: ['prod'], channels: ['conda-forge'], requested: v3,
-      publications: [{ registry: 'ghcr.io', repository: 'example-org/project_1', tag: '3' }],
+      ...common, number: 3, id: '91d4a2c', description: 'Added scikit-learn and pinned numpy below 2.1 for the baseline model', ageDays: 104, tags: ['prod', 'gpu'], channels: ['conda-forge'], requested: v3,
+      publications: [{ registry: 'ghcr.io', repository: 'example-org/project_1', tag: 'baseline' }],
     },
-    { ...common, number: 4, description: 'Added the pytorch channel', ageDays: 23, tags: [], channels: ['conda-forge', 'pytorch'], requested: v4, publications: [] },
+    { ...common, number: 4, id: '3e7f0c8', description: 'Added the pytorch channel', ageDays: 23, tags: [], channels: ['conda-forge', 'pytorch'], requested: v4, publications: [] },
     {
-      ...common, number: 5, description: 'Swapped tensorflow for scikit-learn', ageDays: 13, tags: ['stable'], channels: ['conda-forge', 'defaults'], requested: v5,
-      publications: [{ registry: 'ghcr.io', repository: 'example-org/project_1', tag: '5' }],
+      ...common, number: 5, id: 'b6a9d13', description: 'Swapped tensorflow for scikit-learn', ageDays: 13, tags: ['stable'], channels: ['conda-forge', 'defaults'], requested: v5,
+      publications: [{ registry: 'ghcr.io', repository: 'example-org/project_1', tag: 'stable' }],
     },
-    { ...common, author: ALEX, number: 6, description: 'Bumped Python to 3.12', ageDays: 3, tags: [], channels: ['conda-forge', 'defaults'], requested: v6, publications: [] },
-    { ...common, number: 7, description: 'Added scipy for the new solver', ageDays: 0, tags: ['latest'], channels: ['conda-forge', 'defaults'], requested: v7, publications: [] },
+    { ...common, author: ALEX, number: 6, id: 'e1b2049', description: 'Bumped Python to 3.12', ageDays: 3, tags: [], channels: ['conda-forge', 'defaults'], requested: v6, publications: [] },
+    { ...common, number: 7, id: '7f3d2b1', description: 'Added scipy for the new solver', ageDays: 0, tags: ['latest'], channels: ['conda-forge', 'defaults'], requested: v7, publications: [] },
   ]
 }
 
@@ -108,10 +126,14 @@ export const INITIAL_PROJECTS: Project[] = [
     size: '1.2 GB',
     remotes: ['team-nebi', 'ghcr.io/example-org'],
   },
+  // Sync-state examples, each opened from the Projects list (Smera, 2026-12-14). Built below the list.
+  ...syncExamples(),
   {
     id: 'project-pulled-from-server',
-    name: 'Project_pulled_from_server',
-    path: '/home/user/Project_pulled_from_server',
+    // A second import of the server's Project_1 under another local name (nebi#739 change 7). Figma 01a 1774:2940.
+    name: 'Project_1_copy',
+    serverName: 'Project_1',
+    path: '/home/user/Project_1_copy',
     versions: project1History()
       .slice(0, 2)
       .map((v, i) => ({ ...v, author: ALEX, tags: i === 1 ? ['stable'] : [], ageDays: 60 - i * 20 })),
@@ -131,8 +153,9 @@ export const INITIAL_PROJECTS: Project[] = [
     versions: project1History().map((v) => ({ ...v, publications: [] })),
     serverOnly: [],
     serverVersion: 7,
-    installedVersion: 7,
-    lastInstalledVersion: 7,
+    // An older version is installed, so the list offers Install latest (nebi#739 Q4, option B).
+    installedVersion: 6,
+    lastInstalledVersion: 6,
     size: '890 MB',
     remotes: ['team-nebi'],
   },
@@ -152,6 +175,88 @@ export const INITIAL_PROJECTS: Project[] = [
 ]
 
 /* ------------------------------------------------------------------ */
+/* Scenarios for the version-conflict flow (Figma section 3368:20343)   */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Project_1 after a teammate pushed while this machine had unpushed versions (Figma 2A 3369:20717): versions 1–6
+ * are on the server; "Added scipy for the new solver" (installed) and "Bumped pandas to 2.2" are only here, based on
+ * "Bumped Python to 3.12"; Priya and Alex pushed two versions on top of that base.
+ */
+export function conflictProject1(p: Project): Project {
+  const history = project1History().slice(0, 6)
+  const v6 = history[5].requested
+  const scipy = { ...project1History()[6], tags: [], ageDays: 0, hoursAgo: 5 }
+  const pandas: Version = {
+    ...scipy, number: 8, id: 'a91c04e', description: 'Bumped pandas to 2.2', hoursAgo: 2, tags: ['latest'],
+    requested: scipy.requested.map((x) => (x.name === 'pandas' ? pkg('pandas', '>=2.2.3') : x)),
+  }
+  const numpy: Version = {
+    ...history[5], number: 9, id: '8d1f3a0', author: PRIYA, description: 'Bumped numpy to 2.1', ageDays: 0, hoursAgo: 1, tags: [],
+    requested: v6.map((x) => (x.name === 'numpy' ? pkg('numpy', '>=2.1') : x)),
+  }
+  const polars: Version = {
+    ...numpy, number: 10, id: 'f02e77a', author: ALEX, description: 'Added polars', hoursAgo: 0.33,
+    requested: [...numpy.requested, pkg('polars', '>=1.9')],
+  }
+  return {
+    ...p, versions: [...history.map((v) => ({ ...v, tags: v.tags.filter((t) => t !== 'latest') })), scipy, pandas],
+    serverOnly: [numpy, polars], split: true, serverVersion: 6, installedVersion: 7, lastInstalledVersion: 7,
+  }
+}
+
+/** Many server versions after the split, so the decision dialog shows "+ N more". */
+export function farDivergedProject(p: Project): Project {
+  const c = conflictProject1(p)
+  const last = c.serverOnly[c.serverOnly.length - 1]
+  const extra: [string, string, Person][] = [
+    ['Added statsmodels', 'b81e3c2', PRIYA],
+    ['Pinned Python to 3.12.7', '4f0a9d7', ALEX],
+    ['Added the bioconda channel', 'e6c215b', ALEX],
+  ]
+  return {
+    ...c,
+    serverOnly: [
+      ...c.serverOnly,
+      ...extra.map(([description, id, author], i) => ({ ...last, number: last.number + 1 + i, id, description, author, hoursAgo: 0.25 - i * 0.08 })),
+    ],
+  }
+}
+
+/** The same history under another project, for the sync-state examples. */
+function exampleProject(id: string, name: string, size: string): Project {
+  return {
+    id, name, path: `/home/user/${name}`, versions: project1History(), serverOnly: [], serverVersion: 6,
+    installedVersion: 7, lastInstalledVersion: 7, size, remotes: ['team-nebi'],
+  }
+}
+
+/**
+ * Projects in each sync state, alongside Project_1 (one version not pushed), Project_1_copy (a new server version,
+ * pulled when opened), oci_registry (in sync) and sandbox (never pushed):
+ * churn_model: split, 2 server versions and 2 of yours. pricing_model: split, 5 server versions.
+ * forecasting: a tag you set was also moved on the server.
+ */
+function syncExamples(): Project[] {
+  return [
+    conflictProject1(exampleProject('churn-model', 'churn_model', '1.4 GB')),
+    farDivergedProject(exampleProject('pricing-model', 'pricing_model', '2.1 GB')),
+    tagConflictProject1(exampleProject('forecasting', 'forecasting', '980 MB')),
+  ]
+}
+
+/** Project_1 where Alex moved `prod` on the server and this machine tagged its unpushed version `prod` too (Tag 1 3375:23796). */
+export function tagConflictProject1(p: Project): Project {
+  return {
+    ...p,
+    versions: p.versions.map((v) =>
+      v.number === 7 ? { ...v, tags: ['latest', 'prod'] } : { ...v, tags: v.tags.filter((t) => t !== 'prod') },
+    ),
+    serverTagMove: { tag: 'prod', on: 'Added the pytorch channel', by: ALEX, when: '1 h ago' },
+  }
+}
+
+/* ------------------------------------------------------------------ */
 /* Registries (client-side OCI registries, 2026-09-15: off the server)  */
 /* ------------------------------------------------------------------ */
 
@@ -164,9 +269,9 @@ export const REGISTRIES: Registry[] = [
   { name: 'Internal Harbor', url: 'harbor.example.com', namespace: 'ml' },
 ]
 
-/** Default publication for a version: repository = project name, tag = version number (GET /publish-defaults). */
+/** Default publication for a version: repository = project name, tag = the version's short ID (GET /publish-defaults). */
 export function defaultPublication(r: Registry, project: Project, v: Version): Publication {
-  return { registry: r.url, repository: `${r.namespace}/${project.name.toLowerCase()}`, tag: String(v.number) }
+  return { registry: r.url, repository: `${r.namespace}/${project.name.toLowerCase()}`, tag: v.id }
 }
 
 export const publicationRef = (p: Publication) => `${p.registry}/${p.repository}:${p.tag}`
@@ -202,6 +307,7 @@ const LOCK: Record<string, LockEntry> = {
   numpy: { version: '2.1.3', channel: 'conda-forge', size: '7.9 MB', deps: ['libopenblas'] },
   pandas: { version: '2.2.3', channel: 'conda-forge', size: '14.6 MB', deps: ['python-dateutil', 'pytz'] },
   rich: { version: '13.9.4', channel: 'conda-forge', size: '185 KB', deps: ['markdown-it-py', 'pygments'] },
+  polars: { version: '1.9.0', channel: 'conda-forge', size: '28.4 MB' },
   seaborn: { version: '0.13.2', channel: 'conda-forge', size: '234 KB', deps: ['matplotlib', 'pandas'] },
   scipy: { version: '1.14.1', channel: 'conda-forge', size: '17.2 MB' },
   matplotlib: { version: '3.9.2', channel: 'conda-forge', size: '7.6 MB', deps: ['pillow', 'fonttools'] },
@@ -267,13 +373,22 @@ export function fullDate(ageDays: number) {
   return `${d.getDate()} ${MONTHS[d.getMonth()]} ${d.getFullYear()}`
 }
 
-/** Relative-time separators from the 2026-09-24 sync: Today / This week / This month / This year / Older. */
-export function timeGroup(ageDays: number) {
-  if (ageDays < 1) return 'Today'
-  if (ageDays < 7) return 'This week'
-  if (ageDays < 31) return 'This month'
-  if (ageDays < 365) return 'This year'
-  return 'Older'
+/** "2 h ago", "just now" or "19 May": the short date on a version row. Time groups were removed on 2026-12-14. */
+export function shortWhen(v: Pick<Version, 'ageDays' | 'justNow' | 'hoursAgo'>) {
+  if (v.justNow) return 'just now'
+  if (v.hoursAgo != null) return v.hoursAgo < 1 ? `${Math.max(1, Math.round(v.hoursAgo * 60))} min ago` : `${Math.round(v.hoursAgo)} h ago`
+  const d = dateFor(v.ageDays)
+  return `${d.getDate()} ${MONTHS[d.getMonth()]}`
+}
+
+/** Plain-text name, for labels that can't hold markup (aria). Sentences use <VersionRef>. */
+export function versionName(v: Pick<Version, 'description' | 'id'>) {
+  return v.description.trim() ? `${v.description.trim()} ${v.id}` : `Version ${v.id}`
+}
+
+/** A fresh 7-character ID for a version made in this session. */
+export function newVersionId() {
+  return Array.from(crypto.getRandomValues(new Uint8Array(4)), (b) => b.toString(16).padStart(2, '0')).join('').slice(0, 7)
 }
 
 export function pixiToml(project: Project, v: Version) {

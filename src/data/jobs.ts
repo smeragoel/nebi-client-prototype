@@ -4,8 +4,24 @@ import { type ResolvedPackage, resolve, type Version } from '@/data/sample'
 /* Jobs (nebari-dev/nebi internal/models/job.go)                       */
 /* ------------------------------------------------------------------ */
 
-/** The real JobType enum. Push, pull and publish aren't jobs. */
-export type JobType = 'create' | 'delete' | 'install' | 'remove' | 'update' | 'rollback' | 'env_install' | 'env_uninstall'
+/**
+ * The client's job types (nebari-dev/nebi `internal/client/jobs/jobs.go` on `ux-rework-dev`, nebi#739 change 10).
+ * Every type can be cancelled except delete_files.
+ */
+export type JobType =
+  | 'create'
+  | 'create_version'
+  | 'install'
+  | 'uninstall'
+  | 'delete_files'
+  | 'publish'
+  | 'unpublish'
+  | 'registry_import'
+  | 'server_import'
+  | 'push'
+  | 'pull'
+  | 'rebase'
+  | 'reset_to_server'
 
 /** The real JobStatus enum, under the names the Figma badges use (pending = Queued, completed = Succeeded). */
 export type JobStatus = 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled'
@@ -26,22 +42,31 @@ export type Job = {
   /** `Job.Error`. For a failed install it's only the exit status; the cause is in the log. */
   error?: string
   /**
-   * The version an env_install installed. Not in the model: `WorkspaceVersion.JobID` only links a version to
-   * the job that created it (ux.md item 15, ask Philip). The Install failed alert names it.
+   * The version the job acts on (internal number). The job name shows it as description + ID (decisions 2026-12-14).
+   * Jobs that act on several versions (push, pull, rebase, take the server's versions, import) have none.
    */
   version?: number
 }
 
+/** Job names (Figma 05a 2399:7084, 05d 3395:25311). */
 export const JOB_TYPE_LABEL: Record<JobType, string> = {
   create: 'Create project',
-  delete: 'Delete project',
-  install: 'Add packages',
-  remove: 'Remove packages',
-  update: 'Update project',
-  rollback: 'Rollback',
-  env_install: 'Install environment',
-  env_uninstall: 'Uninstall environment',
+  create_version: 'Create version',
+  install: 'Install',
+  uninstall: 'Uninstall',
+  delete_files: 'Delete files',
+  publish: 'Publish',
+  unpublish: 'Unpublish',
+  registry_import: 'Import from registry',
+  server_import: 'Import from server',
+  push: 'Push',
+  pull: 'Pull',
+  rebase: 'Rebase',
+  reset_to_server: 'Take the server’s versions',
 }
+
+/** A delete_files job can't be cancelled: stopping it part way would leave a half-removed folder. */
+export const isCancellable = (j: Job) => j.type !== 'delete_files'
 
 export const JOB_STATUS_LABEL: Record<JobStatus, string> = {
   queued: 'Queued',
@@ -109,7 +134,7 @@ export const SANDBOX_INSTALL_ERROR = 'pixi install failed: exit status 1'
 /** The project's latest env_install job, when it failed. It stays failed until the next install starts. */
 export function failedInstall(jobs: Job[], projectId: string) {
   const latest = jobs
-    .filter((j) => j.projectId === projectId && j.type === 'env_install')
+    .filter((j) => j.projectId === projectId && j.type === 'install')
     .reduce<Job | null>((a, j) => (a == null || j.createdAt > a.createdAt ? j : a), null)
   return latest?.status === 'failed' ? latest : null
 }
@@ -121,9 +146,9 @@ export function failedInstall(jobs: Job[], projectId: string) {
 const MIN = 60_000
 const HOUR = 60 * MIN
 
-/** Sample rows from 05a, timed relative to page load. Row 2 is 05c and row 3 is 05b. */
+/** Sample rows from 05a, timed relative to page load. Row 2 is 05c (running Push) and row 3 is 05b (failed Install). */
 export function sampleJobs(now = Date.now()): Job[] {
-  const done = (id: string, type: JobType, projectId: string, status: JobStatus, ago: number, seconds: number, log: string[], error?: string): Job => ({
+  const done = (id: string, type: JobType, projectId: string, status: JobStatus, ago: number, seconds: number, log: string[], extra: Partial<Job> = {}): Job => ({
     id,
     type,
     projectId,
@@ -133,13 +158,14 @@ export function sampleJobs(now = Date.now()): Job[] {
     endedAt: now - ago + seconds * 1000,
     log,
     pending: [],
-    error,
+    ...extra,
   })
 
   return [
     {
+      // Waits for the running Push on the same project: one job per project runs at a time.
       id: '4f0c9a61-2b7e-4d3a-9e55-0b8d1c7a2f13',
-      type: 'install',
+      type: 'pull',
       projectId: 'project-1',
       status: 'queued',
       createdAt: now - 10_000,
@@ -151,53 +177,44 @@ export function sampleJobs(now = Date.now()): Job[] {
     {
       // 05c: Running. The last lines stream in while the page is open; the job itself stays running.
       id: 'b3e21d07-6c4f-4a9b-8f12-7d95e0c43a68',
-      type: 'env_install',
-      projectId: 'project-pulled-from-server',
+      type: 'push',
+      projectId: 'project-1',
       status: 'running',
-      createdAt: now - 124_000 - 1500,
-      startedAt: now - 124_000,
+      createdAt: now - 48_000 - 1500,
+      startedAt: now - 48_000,
       endedAt: null,
       log: [
-        'Running: pixi install -v',
-        ' INFO pixi_core::lock_file::update: updating lock-file',
-        " INFO pixi_core::install: installing environment 'default' for linux-64",
-        ' INFO rattler::install: downloading pandas-2.2.3-py312hf9745cd_1.conda',
-        ' INFO rattler::install: downloading matplotlib-3.9.2-py312h7900ff3_1.conda',
+        'Pushing Project_1 to https://nebi.openteams.ai',
+        ' Server’s latest version: e1b2049 “Bumped Python to 3.12”',
+        ' Ready to push: 1 version',
+        ' Sending 7f3d2b1 “Added scipy for the new solver”',
       ],
-      pending: [
-        ' INFO rattler::install: downloading scikit-learn-1.5.2-py312h775a589_1.conda',
-        ' INFO rattler::install: downloading pytorch-2.5.1-cpu_py312h1a3f8f9_0.conda',
-        ' INFO rattler::install: downloading transformers-4.46.3-pyhd8ed1ab_0.conda',
-      ],
+      pending: ['   uploading pixi.toml (1.2 KB)', '   uploading pixi.lock (184 KB)'],
     },
-    {
-      ...done('9a7d4e2c-1f36-4b88-a0c5-e62b9f0d8471', 'env_install', 'sandbox', 'failed', 30 * MIN, 42, [
-        'Running: pixi install -v',
-        ...sandboxDownloadLines,
-        ...sandboxErrorLines,
-      ], SANDBOX_INSTALL_ERROR),
-      version: 1,
-    },
-    done('2c58f1b9-8e04-47d1-b6a3-5f19c7e20d94', 'update', 'project-1', 'succeeded', 3 * HOUR, 72, [
-      'Solving environment from current pixi.toml...',
-      ...lockLines,
-    ]),
-    done('71e6b0d3-4a92-4c5f-9d18-c3a07e5f6b21', 'rollback', 'oci-registry', 'cancelled', 5 * HOUR, 8, [
-      'Rolling back to version 6',
-      'Running: pixi lock',
-      ' INFO pixi_core::lock_file::update: solving environment default for linux-64',
-      ...restoreLines,
-    ]),
-    done('d9f3a8c1-5b27-4e60-8a4d-1e6c2b9f7035', 'install', 'oci-registry', 'succeeded', 26 * HOUR, 90, [
-      'Installing packages: [scikit-learn]',
-      ...lockLines,
-      'Packages installed successfully',
-    ]),
-    done('5e8b2f47-0c1a-4d93-b7e6-8f3d5a1c9e02', 'create', 'sandbox', 'succeeded', 29 * HOUR, 54, [
-      'Creating environment at: /home/user/sandbox',
+    done('9a7d4e2c-1f36-4b88-a0c5-e62b9f0d8471', 'install', 'sandbox', 'failed', 30 * MIN, 42, [
+      'Running: pixi install -v',
+      ...sandboxDownloadLines,
+      ...sandboxErrorLines,
+    ], { error: SANDBOX_INSTALL_ERROR, version: 1 }),
+    done('2c58f1b9-8e04-47d1-b6a3-5f19c7e20d94', 'create_version', 'project-1', 'succeeded', 35 * MIN, 72, [
       'Writing custom pixi.toml content',
       ...lockLines,
-      'Environment created successfully',
+    ], { version: 7 }),
+    done('71e6b0d3-4a92-4c5f-9d18-c3a07e5f6b21', 'reset_to_server', 'oci-registry', 'cancelled', 5 * HOUR, 3, [
+      'Deleting 1 unpushed version',
+      'Cancelled before the server’s versions were pulled',
+    ]),
+    done('d9f3a8c1-5b27-4e60-8a4d-1e6c2b9f7035', 'rebase', 'project-1', 'succeeded', 26 * HOUR, 6, [
+      'Pulling the server’s versions',
+      'Moving 1 version onto the server’s latest',
+      ' a4c91e2 → 7f3d2b1 “Added scipy for the new solver”',
+      'Rebase finished',
+    ]),
+    done('5e8b2f47-0c1a-4d93-b7e6-8f3d5a1c9e02', 'server_import', 'project-pulled-from-server', 'succeeded', 29 * HOUR, 90, [
+      'Importing Project_1 from https://nebi.openteams.ai as Project_1_copy',
+      'Recording 3 versions',
+      'Writing pixi.toml and pixi.lock to /home/user/Project_1_copy',
+      'Import finished',
     ]),
   ]
 }

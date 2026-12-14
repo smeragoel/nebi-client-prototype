@@ -1,81 +1,61 @@
-import { Check, ChevronDown, ChevronsLeft, ChevronsRight, Laptop, PackageCheck, Search, Server } from 'lucide-react'
-import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
+import { Check, ChevronDown, ChevronsLeft, ChevronsRight, PackageCheck, Search, TriangleAlert } from 'lucide-react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { PersonAvatar } from '@/components/avatar'
+import { Alert, AlertAction, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Spinner } from '@/components/ui/spinner'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
-import { type Project, timeGroup, type Version } from '@/data/sample'
+import { type Project, shortWhen, type Version, versionName } from '@/data/sample'
 import { cn } from '@/lib/utils'
 import { notBuilt, useStore } from '@/state/store'
-import { newestLocal, railVersions, type SyncMarker, syncMarker } from './sync'
-import { useSyncMotion } from './useSyncMotion'
-
-type RailVersion = ReturnType<typeof railVersions>[number]
-
-/** Rail versions under their time-group labels (Today, This week, …), newest first. */
-function groupByTime(versions: RailVersion[]) {
-  const out: { label: string; versions: RailVersion[] }[] = []
-  for (const v of versions) {
-    const label = timeGroup(v.ageDays)
-    if (out.at(-1)?.label !== label) out.push({ label, versions: [] })
-    out.at(-1)?.versions.push(v)
-  }
-  return out
-}
+import { VersionTitle } from './VersionRef'
+import { type Gutter, gutters, type RailVersion, railVersions } from './sync'
 
 /**
- * Left rail of project details. Rows follow the live `Version row` component 2931:11315, which the
- * 2026-09-28 consistency pass put in every project-details frame: line 1 is the number, then
- * Installed/Installing → tags → +N, with the sync marker and the Published badge on the right; line 2 is
- * the author avatar and the description.
+ * Left rail of project details, in chain order, newest first (nebi#731). Rows follow `Version timeline / Row`
+ * (Figma 3368:20461): description first with one tag and Installed on the same line; author, time and a marker
+ * ("Not pushed" / "Not downloaded") below, with Published and the 7-character ID on the right. A line hangs in the
+ * gutter to the left of the cards (Smera, 2026-12-13): hollow dots and a dashed line for versions only on this
+ * machine, filled dots and a solid line for the server's. No time groups (2026-12-14) and no state headers.
  *
- * Collapsible (UX review `01 Collapsible versions rail` 3180:13507, for review, not live): the toggle leads
- * the header (3170:12988); collapsed, the rail is a 32px strip (3170:13707) with the toggle and a tile per
- * version, grouped by time. Expanded, it's 374px (UX review `03` 3189:14168).
- *
- * No sync notices ("N versions not on the server yet · Push", "Server is N versions ahead · Pull"): removed
- * in the Nat / Smera review, 2026-10-26. Each version's sync marker says where it lives, and a version's
- * own toolbar pushes or pulls it.
+ * While split (Figma 2A 3369:20717) a banner sits above the search, and the server's new versions run on a second
+ * line that meets this machine's at the version both start from.
  */
 export function VersionRail({
   project,
   selected,
   onSelect,
+  onResolve,
 }: {
   project: Project
   selected: number
   onSelect: (n: number) => void
+  /** Opens the decision dialog from the out-of-sync banner. */
+  onResolve: () => void
 }) {
   const [query, setQuery] = useState('')
   const [collapsed, setCollapsed] = useState(false)
   const listRef = useRef<HTMLElement>(null)
   const toggleRef = useRef<HTMLButtonElement>(null)
 
-  const groups = useMemo(() => {
-    const q = query.trim().toLowerCase().replace(/^v(?=\d)/, '')
-    const matches = (v: Version) =>
-      !q ||
-      String(v.number) === q ||
-      v.description.toLowerCase().includes(q) ||
-      v.author.name.toLowerCase().includes(q) ||
-      v.tags.some((t) => t.toLowerCase().includes(q))
-    return groupByTime(railVersions(project).filter(matches))
-  }, [project, query])
+  const all = useMemo(() => railVersions(project), [project])
+  const lines = useMemo(() => gutters(project, all), [project, all])
+  const q = query.trim().toLowerCase()
+  const matches = (v: Version) =>
+    !q ||
+    v.id.startsWith(q) ||
+    v.description.toLowerCase().includes(q) ||
+    v.author.name.toLowerCase().includes(q) ||
+    v.tags.some((t) => t.toLowerCase().includes(q))
+  // A search shows matching rows without the line: it would connect versions that aren't next to each other.
+  const rows = all.map((v, i) => ({ v, g: q ? null : lines[i] })).filter((r) => matches(r.v))
 
-  useSyncMotion(
-    listRef,
-    project.serverVersion != null && project.serverVersion === newestLocal(project) && project.serverOnly.length === 0,
-  )
-
-  // The rail scrolls on its own; bring the selected row into view when the page opens on it, and when
-  // the rail expands or collapses. Other selections are clicks on rows already in view.
   useEffect(() => {
     listRef.current?.querySelector('[aria-current="true"]')?.scrollIntoView({ block: 'nearest' })
   }, [collapsed])
 
-  // The toggle moves between the header and the strip, so focus follows it across the swap.
   const toggled = useRef(false)
   useEffect(() => {
     if (toggled.current) toggleRef.current?.focus()
@@ -109,29 +89,60 @@ export function VersionRail({
   if (collapsed) {
     return (
       <aside className={cn(RAIL, 'w-8')} aria-label="Versions" data-tour="rail">
-        <CollapsedStrip
-          project={project}
-          selected={selected}
-          onSelect={onSelect}
-          toggle={toggleButton}
-          listRef={listRef}
-        />
+        <div className="flex min-h-0 w-8 flex-1 flex-col items-center gap-3">
+          {toggleButton}
+          {/* 3172:13490: the dot line on its own, the selected dot on a muted tile. */}
+          <nav ref={listRef} aria-label="Version history" className="flex min-h-0 flex-1 flex-col overflow-y-auto pb-9">
+            {all.map((v, i) => (
+              <Tooltip key={v.number}>
+                <TooltipTrigger
+                  render={
+                    <button
+                      type="button"
+                      aria-label={versionName(v)}
+                      aria-current={v.number === selected ? 'true' : undefined}
+                      onClick={() => onSelect(v.number)}
+                      className={cn(
+                        'relative flex h-9 w-8 justify-center rounded-md outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring',
+                        v.number === selected && 'bg-muted',
+                      )}
+                    />
+                  }
+                >
+                  <RailLine gutter={lines[i]} className="relative" />
+                </TooltipTrigger>
+                <TooltipContent side="right">{versionName(v)}</TooltipContent>
+              </Tooltip>
+            ))}
+          </nav>
+        </div>
       </aside>
     )
   }
 
   return (
-    <aside className={cn(RAIL, 'w-[374px]')} aria-label="Versions" data-tour="rail">
-      {/* Heading and search stay put; only the version list scrolls. Fixed width, so the content is
-          clipped while the rail opens instead of reflowing. */}
-      <div className="flex w-[374px] flex-col">
-        {/* 3170:12988: Compare versions moved to the version toolbar, so the hide toggle takes its place. */}
+    // Starts at the window edge (-ml-9) with the page padding inside it, so the line in the gutter isn't clipped.
+    <aside className={cn(RAIL, '-ml-9 w-[410px] pl-9')} aria-label="Versions" data-tour="rail">
+      <div className="flex w-[374px] flex-col gap-3">
         <div className="flex items-center justify-between">
           <h2 className="font-semibold text-base text-foreground leading-5">Versions</h2>
           {toggleButton}
         </div>
 
-        <div className="mt-3 flex items-center gap-2">
+        {project.split && (
+          <Alert variant="warning">
+            <TriangleAlert aria-hidden />
+            <AlertTitle>New versions on the server</AlertTitle>
+            <AlertDescription>Choose what to do with your unpushed versions before pushing them.</AlertDescription>
+            <AlertAction>
+              <Button variant="outline" size="xs" onClick={onResolve}>
+                Choose
+              </Button>
+            </AlertAction>
+          </Alert>
+        )}
+
+        <div className="flex items-center gap-2">
           <div className="relative flex-1">
             <Search className="pointer-events-none absolute top-1/2 left-3 z-10 size-[18px] -translate-y-1/2 text-muted-foreground" aria-hidden />
             <Input
@@ -150,26 +161,17 @@ export function VersionRail({
         </div>
       </div>
 
-      <nav ref={listRef} aria-label="Version history" className="-mx-1 flex min-h-0 w-[382px] flex-1 flex-col overflow-y-auto px-1 pb-9">
-        {groups.map((g) => (
-          <section key={g.label} className="flex flex-col">
-            <h3 className="mt-4 mb-1.5 font-medium text-muted-foreground text-xs leading-4 first:mt-1">{g.label}</h3>
-            <ul className="flex flex-col gap-1.5">
-              {g.versions.map((v) => (
-                <li key={v.number}>
-                  <VersionRow
-                    project={project}
-                    version={v}
-                    serverOnly={v.serverOnly}
-                    selected={v.number === selected}
-                    onSelect={() => onSelect(v.number)}
-                  />
-                </li>
-              ))}
-            </ul>
-          </section>
-        ))}
-        {groups.length === 0 && <p className="px-3 py-6 text-muted-foreground text-sm">No versions match “{query}”.</p>}
+      {/* The list scrolls on its own. It starts 36px further left (the page padding) so the line in the gutter isn't clipped. */}
+      <nav ref={listRef} aria-label="Version history" className="-ml-9 flex min-h-0 w-[410px] flex-1 flex-col overflow-y-auto pt-1 pb-9 pl-9">
+        <ul className="flex flex-col">
+          {rows.map(({ v, g }) => (
+            <li key={v.number} className="relative pb-1">
+              {g && <RailLine gutter={g} className={cn('absolute top-0 bottom-0', g.lanes === 2 ? '-left-9' : '-left-6')} />}
+              <VersionRow project={project} version={v} selected={v.number === selected} onSelect={() => onSelect(v.number)} />
+            </li>
+          ))}
+        </ul>
+        {rows.length === 0 && <p className="px-3 py-6 text-muted-foreground text-sm">No versions match “{query}”.</p>}
       </nav>
     </aside>
   )
@@ -181,73 +183,38 @@ const RAIL = cn(
   'motion-safe:transition-[width] motion-safe:duration-200 motion-safe:ease-out',
 )
 
-/**
- * The collapsed rail (3170:13707): the toggle, then version tiles (`Version tile` 3174:13520) in time groups,
- * 4px apart in a group and 12px between groups. Search and tags only show in the expanded rail.
- */
-function CollapsedStrip({
-  project,
-  selected,
-  onSelect,
-  toggle,
-  listRef,
-}: {
-  project: Project
-  selected: number
-  onSelect: (n: number) => void
-  toggle: ReactNode
-  listRef: React.RefObject<HTMLElement | null>
-}) {
-  const groups = useMemo(() => groupByTime(railVersions(project)), [project])
+/** Dot centre: 18px from the row's top, level with the first line of text. */
+const DOT_Y = 18
+const LANE_X = [8, 24] as const
 
+/** The line and dot beside one row (Figma `Version timeline / Rail` 3368:20402). Decorative: the row's text carries the state. */
+function RailLine({ gutter: g, className }: { gutter: Gutter; className?: string }) {
+  const x = LANE_X[g.dotLane]
+  const seg = (stroke: Gutter['above'], lane: number, from: number | 'top', to: number | 'bottom') =>
+    stroke && (
+      <span
+        className={cn('absolute w-0 border-l-[1.5px]', stroke === 'dashed' ? 'border-primary border-dashed' : 'border-muted-foreground')}
+        style={{ left: LANE_X[lane] - 0.75, top: from === 'top' ? 0 : from, bottom: to === 'bottom' ? 0 : undefined, height: to === 'bottom' ? undefined : (to as number) - (from === 'top' ? 0 : (from as number)) }}
+      />
+    )
   return (
-    <div className="flex min-h-0 w-8 flex-1 flex-col items-center gap-3">
-      {toggle}
-      <nav ref={listRef} aria-label="Version history" className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto pb-9">
-        {groups.map((g) => (
-          <ul key={g.label} aria-label={g.label} className="flex flex-col gap-1">
-            {g.versions.map((v) => (
-              <li key={v.number}>
-                <VersionTile version={v} selected={v.number === selected} onSelect={() => onSelect(v.number)} />
-              </li>
-            ))}
-          </ul>
-        ))}
-      </nav>
-    </div>
-  )
-}
-
-const TILE = cn(
-  'flex size-8 items-center justify-center rounded-md border border-transparent outline-none',
-  'focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset',
-)
-
-/** States follow the expanded `Version row`: card at rest, muted on hover, muted + border when selected. A click selects without expanding. */
-function VersionTile({ version: v, selected, onSelect }: { version: RailVersion; selected: boolean; onSelect: () => void }) {
-  const label = `Version ${v.number} · ${v.description}`
-  return (
-    <Tooltip>
-      <TooltipTrigger
-        render={
-          <button
-            type="button"
-            aria-label={label}
-            aria-current={selected ? 'true' : undefined}
-            onClick={onSelect}
-            className={cn(
-              TILE,
-              'bg-background font-medium text-foreground text-sm leading-5 hover:bg-muted',
-              'motion-safe:transition-[background-color,border-color] motion-safe:duration-(--duration-fast) motion-safe:ease-(--ease-standard)',
-              selected && 'border-border-strong bg-muted',
-            )}
-          />
-        }
-      >
-        v{v.number}
-      </TooltipTrigger>
-      <TooltipContent side="right">{label}</TooltipContent>
-    </Tooltip>
+    <span aria-hidden className={cn('pointer-events-none block', g.lanes === 2 ? 'w-9' : 'w-5', className)}>
+      {seg(g.above, g.dotLane, 'top', DOT_Y - 5)}
+      {seg(g.below, g.dotLane, DOT_Y + 5, 'bottom')}
+      {g.pass && seg(g.pass, 1, 'top', 'bottom')}
+      {g.join && (
+        <svg className="absolute top-0 overflow-visible" style={{ left: LANE_X[0] + 5 }} width="12" height={DOT_Y} aria-hidden>
+          <path d={`M 11 0 C 11 12 8 ${DOT_Y} 0 ${DOT_Y}`} fill="none" className="stroke-primary" strokeWidth="1.5" strokeDasharray="3 4" />
+        </svg>
+      )}
+      <span
+        className={cn(
+          'absolute size-2.5 rounded-full',
+          g.hollow ? 'border-2 border-primary bg-background' : 'bg-muted-foreground-strong',
+        )}
+        style={{ left: x - 5, top: DOT_Y - 5 }}
+      />
+    </span>
   )
 }
 
@@ -255,26 +222,25 @@ function VersionTile({ version: v, selected, onSelect }: { version: RailVersion;
 const FRESH_HOLD_MS = 600
 const FRESH_FADE_MS = 1200
 
+const MARKER = { 'not-pushed': 'Not pushed', 'server-only': 'Not downloaded', 'on-server': null } as const
+
 function VersionRow({
   project,
   version: v,
-  serverOnly,
   selected,
   onSelect,
 }: {
   project: Project
-  version: Version
-  serverOnly: boolean
+  version: RailVersion
   selected: boolean
   onSelect: () => void
 }) {
   const { installing, justCreated } = useStore()
   const isInstalling = installing?.projectId === project.id && installing.version === v.number
   const installed = project.installedVersion === v.number
-  const sync: SyncMarker = serverOnly ? 'newest-on-server' : syncMarker(project, v.number)
   const published = v.publications.length > 0
+  const marker = project.serverVersion == null ? null : MARKER[v.state]
 
-  // Row 8 lands with a light purple wash that fades to the selected fill (~1.2s, ease-out).
   const [fresh, setFresh] = useState<'lit' | 'fading' | null>(() =>
     justCreated?.projectId === project.id && justCreated.version === v.number && Date.now() - justCreated.at < 2000
       ? 'lit'
@@ -286,10 +252,9 @@ function VersionRow({
     return () => window.clearTimeout(t)
   }, [fresh])
 
-  // Overflow rule: tags cap at one + count; the sync label goes icon-only when the line
-  // is already carrying Installed and a tag.
-  const [firstTag, ...moreTags] = v.tags
-  const compactSync = (installed || isInstalling) && firstTag != null && moreTags.length > 0
+  // Up to two tags on the row (Figma Row "Show second tag"); every tag shows in the version header.
+  const shown = v.tags.slice(0, 2)
+  const moreTags = v.tags.slice(2)
 
   return (
     <button
@@ -306,9 +271,18 @@ function VersionRow({
       )}
     >
       <span className="flex min-h-5 w-full items-center gap-1.5">
-        <span className="font-medium text-foreground text-sm leading-5">v{v.number}</span>
+        <VersionTitle version={v} className="min-w-0 flex-1 truncate font-medium text-foreground text-sm leading-5" />
+        {shown.map((tag) => (
+          <Tooltip key={tag}>
+            <TooltipTrigger render={<Badge variant="outline" className="max-w-24 shrink-0" />}>
+              <span className="truncate">{tag}</span>
+            </TooltipTrigger>
+            <TooltipContent>{v.tags.length > 1 ? `Tags: ${v.tags.join(', ')}` : `Tag: ${tag}`}</TooltipContent>
+          </Tooltip>
+        ))}
+        {moreTags.length > 0 && <span className="sr-only">and {moreTags.length} more tags</span>}
         {isInstalling ? (
-          <Badge className="border-transparent bg-transparent px-1 text-info-foreground">
+          <Badge className="border-transparent bg-info px-1.5 text-info-foreground">
             <Spinner size="xs" className="size-3" />
             Installing
           </Badge>
@@ -320,65 +294,22 @@ function VersionRow({
             </Badge>
           )
         )}
-        {firstTag && (
-          <Badge variant="outline" className="max-w-24">
-            <span className="truncate">{firstTag}</span>
-          </Badge>
-        )}
-        {moreTags.length > 0 && (
-          <Tooltip>
-            <TooltipTrigger render={<Badge variant="outline" />}>+{moreTags.length}</TooltipTrigger>
-            <TooltipContent>{moreTags.join(', ')}</TooltipContent>
-          </Tooltip>
-        )}
-        <span className="ml-auto flex items-center gap-2">
-          {sync && <SyncLabel marker={sync} compact={compactSync} />}
-          {/* UX review `03` 3189:14168: a labelled badge, so the icon is never read alone (testers read the old
-              upload icon as an external link). PackageCheck ties it to the Registries icon. */}
-          {published && (
-            <Tooltip>
-              <TooltipTrigger render={<Badge variant="secondary" />}>
-                <PackageCheck />
-                Published
-              </TooltipTrigger>
-              <TooltipContent>
-                Published to {v.publications.map((p) => `${p.registry}/${p.repository}:${p.tag}`).join(', ')}
-              </TooltipContent>
-            </Tooltip>
-          )}
-        </span>
       </span>
       <span className="flex min-w-0 items-center gap-1.5">
         <PersonAvatar person={v.author} focusable={false} />
-        <span className="truncate text-muted-foreground-strong text-xs leading-4">{v.description}</span>
+        <span className="min-w-0 flex-1 truncate text-muted-foreground text-xs leading-4">
+          {v.author.name === 'Sam Garcia' ? 'You' : v.author.name} · {shortWhen(v)}
+          {marker && ` · ${marker}`}
+        </span>
+        {published && (
+          <Badge variant="secondary">
+            <PackageCheck />
+            Published
+          </Badge>
+        )}
+        <code className="font-mono text-muted-foreground text-xs">{v.id}</code>
       </span>
     </button>
   )
 }
 
-const SYNC = {
-  'newest-here': { icon: Laptop, label: 'Newest here', tip: 'Latest on this machine. Not on the server yet.' },
-  'newest-on-server': { icon: Server, label: 'Newest on server', tip: 'Latest on the server. Not on this machine yet.' },
-  'in-sync': { icon: null, label: 'In sync', tip: 'This machine and the server both have this version.' },
-} as const
-
-function SyncLabel({ marker, compact }: { marker: Exclude<SyncMarker, null>; compact: boolean }) {
-  const { icon: Icon, label, tip } = SYNC[marker]
-  const tone = marker === 'in-sync' ? 'text-success-foreground' : 'text-muted-foreground-strong'
-  return (
-    <Tooltip>
-      <TooltipTrigger render={<span data-sync={marker} className={cn('flex items-center gap-1 text-xs leading-4', tone)} />}>
-        {Icon ? (
-          <Icon className="size-3.5 shrink-0" aria-hidden />
-        ) : (
-          <span className="flex items-center" aria-hidden>
-            <Laptop data-sync-part="laptop" className="size-3.5 shrink-0" />
-            <Server data-sync-part="server" className="size-3.5 shrink-0" />
-          </span>
-        )}
-        {compact ? <span className="sr-only">{label}</span> : <span data-sync-part="label">{label}</span>}
-      </TooltipTrigger>
-      <TooltipContent>{tip}</TooltipContent>
-    </Tooltip>
-  )
-}

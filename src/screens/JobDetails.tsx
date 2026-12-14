@@ -1,13 +1,13 @@
 import { CircleAlert, Search } from 'lucide-react'
 import { Fragment, type ReactNode, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
-import { JobStatusBadge, useNow } from '@/components/jobs/job-parts'
+import { JobName, JobStatusBadge, useNow } from '@/components/jobs/job-parts'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Breadcrumb, BreadcrumbItem, BreadcrumbLink, BreadcrumbList, BreadcrumbPage, BreadcrumbSeparator } from '@/components/ui/breadcrumb'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { toast } from '@/components/ui/toast'
-import { absoluteTime, isActive, JOB_TYPE_LABEL, jobDuration } from '@/data/jobs'
+import { absoluteTime, isActive, isCancellable, jobDuration } from '@/data/jobs'
 import { useStore } from '@/state/store'
 
 /**
@@ -35,7 +35,6 @@ export default function JobDetails() {
   }
 
   const project = projects.find((p) => p.id === job.projectId)
-  const label = JOB_TYPE_LABEL[job.type]
   const text = job.log.join('\n')
   const q = query.trim().toLowerCase()
   const matches = q ? job.log.filter((l) => l.toLowerCase().includes(q)).length : 0
@@ -68,17 +67,21 @@ export default function JobDetails() {
             </BreadcrumbItem>
             <BreadcrumbSeparator />
             <BreadcrumbItem>
-              <BreadcrumbPage>{label}</BreadcrumbPage>
+              <BreadcrumbPage>
+                <JobName job={job} />
+              </BreadcrumbPage>
             </BreadcrumbItem>
           </BreadcrumbList>
         </Breadcrumb>
         <div className="flex items-center gap-3">
           <div className="flex min-w-0 flex-1 items-center gap-3">
-            <h1 className="font-bold text-3xl text-foreground">{label}</h1>
+            <h1 className="font-bold text-3xl text-foreground">
+              <JobName job={job} />
+            </h1>
             <JobStatusBadge status={job.status} />
           </div>
           {isActive(job) ? (
-            <Button variant="outline" onClick={() => cancelJob(job.id)}>
+            <Button variant="outline" disabled={!isCancellable(job)} onClick={() => cancelJob(job.id)}>
               Cancel job
             </Button>
           ) : (
@@ -142,7 +145,7 @@ export default function JobDetails() {
 
       <div className="flex flex-col gap-3 rounded-md border border-border bg-card px-4 py-3 font-mono text-card-foreground text-xs leading-4">
         {job.log.length > 0 ? (
-          <pre role="log" aria-label={`${label} log`} className="whitespace-pre-wrap break-words font-mono">
+          <pre role="log" aria-label="Job log" className="whitespace-pre-wrap break-words font-mono">
             {job.log.map((line, i) => (
               <Fragment key={i}>
                 <Highlight line={line} query={q} />

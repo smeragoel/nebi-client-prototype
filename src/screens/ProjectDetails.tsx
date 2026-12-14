@@ -1,10 +1,12 @@
-import { Copy, Share2, TriangleAlert } from 'lucide-react'
-import { useState } from 'react'
+import { Copy, Share2, TriangleAlert, Unlink } from 'lucide-react'
+import { useEffect, useState } from 'react'
 import { Link, useParams, useSearchParams } from 'react-router-dom'
+import { ConflictDialog } from '@/components/details/SyncDialogs'
 import { VersionPanel } from '@/components/details/VersionPanel'
 import { VersionRail } from '@/components/details/VersionRail'
 import { railVersions } from '@/components/details/sync'
 import { ShareDialog } from '@/components/server/ShareDialog'
+import { UnlinkDialog } from '@/components/server/UnlinkDialog'
 import { ProjectTour } from '@/components/tour/ProjectTour'
 import { Badge } from '@/components/ui/badge'
 import { Breadcrumb, BreadcrumbItem, BreadcrumbLink, BreadcrumbList, BreadcrumbPage, BreadcrumbSeparator } from '@/components/ui/breadcrumb'
@@ -12,7 +14,7 @@ import { Button } from '@/components/ui/button'
 import { toast } from '@/components/ui/toast'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { failedInstall } from '@/data/jobs'
-import { notBuilt, useStore } from '@/state/store'
+import { notBuilt, type Scenario, useStore } from '@/state/store'
 
 /**
  * Project details: one screen, no tabs (2026-09-22). Rail on the left picks a version,
@@ -20,10 +22,29 @@ import { notBuilt, useStore } from '@/state/store'
  */
 export default function ProjectDetails() {
   const { id } = useParams()
-  const { projects, jobs, serverProjects } = useStore()
+  const { projects, jobs, serverProjects, pull, loadScenario } = useStore()
   const [params, setParams] = useSearchParams()
   const [sharing, setSharing] = useState(false)
+  const [unlinking, setUnlinking] = useState(false)
+  /** The decision dialog: `push` is set when a push was refused, null when opened from the banner. */
+  const [conflict, setConflict] = useState<{ push: { upTo: number } | null } | null>(null)
   const project = projects.find((p) => p.id === id)
+
+  // `?scenario=conflict` etc. load a sample-data setup (linked from /screens), then drop the param.
+  const scenario = params.get('scenario') as Scenario | null
+  useEffect(() => {
+    if (!scenario) return
+    loadScenario(scenario)
+    setParams({}, { replace: true })
+  }, [scenario, loadScenario, setParams])
+
+  // New server versions are pulled automatically while the app runs (nebi#739 change 9), never while split (nebi#731).
+  const waiting = project != null && project.serverOnly.length > 0 && !project.split
+  useEffect(() => {
+    if (!waiting || !project) return
+    const t = window.setTimeout(() => pull(project.id), 2500)
+    return () => window.clearTimeout(t)
+  }, [waiting, project, pull])
 
   if (!project) {
     return (
@@ -80,6 +101,14 @@ export default function ProjectDetails() {
               </Badge>
             )}
           </div>
+          <div className="flex items-center gap-2">
+          {/* Project-level, left of Share (Smera, 2026-12-14): only on a project linked to a server project. */}
+          {project.serverVersion != null && (
+            <Button variant="secondary" size="sm" onClick={() => setUnlinking(true)}>
+              <Unlink />
+              Unlink from server
+            </Button>
+          )}
           {/* The tour's Share step only runs when there's a server copy to share. */}
           <Button
             variant="secondary"
@@ -90,6 +119,7 @@ export default function ProjectDetails() {
             <Share2 />
             Share
           </Button>
+          </div>
         </div>
         <div className="flex items-center gap-1.5 text-muted-foreground text-sm">
           {project.path}
@@ -107,15 +137,23 @@ export default function ProjectDetails() {
           project={project}
           selected={selected.number}
           onSelect={(n) => setParams({ v: String(n) }, { replace: true })}
+          onResolve={() => setConflict({ push: null })}
         />
         <div className="w-px shrink-0 bg-border" aria-hidden />
         {/* Keyed so picking another version starts its details at the top. */}
         <div key={selected.number} className="-mr-9 -ml-1 flex min-w-0 flex-1 overflow-y-auto pr-9 pb-9 pl-1">
-          <VersionPanel project={project} version={selected} serverOnly={selected.serverOnly} />
+          <VersionPanel
+            project={project}
+            version={selected}
+            serverOnly={selected.serverOnly}
+            onConflict={(upTo) => setConflict({ push: { upTo } })}
+          />
         </div>
       </div>
 
+      <ConflictDialog project={project} open={conflict != null} onOpenChange={(o) => !o && setConflict(null)} push={conflict?.push} />
       {serverProject && <ShareDialog project={serverProject} open={sharing} onOpenChange={setSharing} />}
+      <UnlinkDialog project={project} open={unlinking} onOpenChange={setUnlinking} />
       <ProjectTour />
     </main>
   )

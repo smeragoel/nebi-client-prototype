@@ -67,12 +67,15 @@ export default function CompareVersions() {
   }
   const exit = () => navigate(`/projects/${project.id}${params.get('from') ? `?v=${params.get('from')}` : ''}`)
 
+  // Versions have no numbers (nebi#702): the description and short ID name them.
   const label = (n: number) => {
+    const v = all.find((x) => x.number === n)
+    const name = v ? `${v.description || 'Version'} · ${v.id}` : String(n)
     const notes = [
       project.installedVersion === n && 'installed',
       project.serverVersion === n && 'latest on server',
     ].filter(Boolean)
-    return notes.length ? `v${n} (${notes.join(', ')})` : `v${n}`
+    return notes.length ? `${name} (${notes.join(', ')})` : name
   }
 
   return (

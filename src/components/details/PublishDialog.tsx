@@ -60,7 +60,7 @@ export function PublishDialog({
     >
       <DialogContent className="max-w-[520px]">
         <DialogHeader>
-          <DialogTitle>Publish version {v.number}</DialogTitle>
+          <DialogTitle>Publish this version</DialogTitle>
         </DialogHeader>
 
         <ul className="flex flex-col divide-y divide-border">

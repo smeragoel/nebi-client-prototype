@@ -4,8 +4,10 @@ import { useEffect, useState } from 'react'
 import { Badge } from '@/components/ui/badge'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuPortal, DropdownMenuTrigger, dropdownMenuItemVariants } from '@/components/ui/dropdown-menu'
 import { Input } from '@/components/ui/input'
-import { JOB_STATUS_LABEL, type JobStatus } from '@/data/jobs'
+import { VersionRef } from '@/components/details/VersionRef'
+import { type Job, JOB_STATUS_LABEL, JOB_TYPE_LABEL, type JobStatus } from '@/data/jobs'
 import { cn } from '@/lib/utils'
+import { useStore } from '@/state/store'
 
 /** Status badges from 05a: Queued outline, Running info, Succeeded success, Failed destructive, Cancelled muted. */
 const STATUS_CLASS: Record<JobStatus, string> = {
@@ -14,6 +16,26 @@ const STATUS_CLASS: Record<JobStatus, string> = {
   succeeded: 'border-transparent bg-success text-success-foreground',
   failed: '',
   cancelled: 'border-transparent bg-muted text-muted-foreground',
+}
+
+/**
+ * A job's name: its type, then the version it acts on as description + ID (decisions 2026-12-14),
+ * e.g. "Install **Added scipy** `7f3d2b1`". Jobs on several versions are named by type only.
+ */
+export function JobName({ job }: { job: Job }) {
+  const { projects } = useStore()
+  const v = job.version == null ? undefined : projects.find((p) => p.id === job.projectId)?.versions.find((x) => x.number === job.version)
+  return (
+    <>
+      {JOB_TYPE_LABEL[job.type]}
+      {v && (
+        <>
+          {' '}
+          <VersionRef version={v} />
+        </>
+      )}
+    </>
+  )
 }
 
 export function JobStatusBadge({ status }: { status: JobStatus }) {
@@ -47,16 +69,19 @@ export function FilterMenu({
   options,
   onChange,
   searchable = false,
+  allLabel = 'All',
 }: {
   label: string
   value: string
   options: Option[]
   onChange: (value: string) => void
   searchable?: boolean
+  /** The first option, which clears the filter ("All job types" in 05d). */
+  allLabel?: string
 }) {
   const [query, setQuery] = useState('')
   const q = query.trim().toLowerCase()
-  const all: Option = { value: 'all', label: 'All' }
+  const all: Option = { value: 'all', label: allLabel }
   const shown = [all, ...options.filter((o) => o.label.toLowerCase().includes(q))]
   const current = value === 'all' ? 'All' : (options.find((o) => o.value === value)?.label ?? 'All')
 

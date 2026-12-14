@@ -1,34 +1,94 @@
 import type { Project, Version } from '@/data/sample'
 
-export type SyncMarker = 'newest-here' | 'newest-on-server' | 'in-sync' | null
+/** Where a version lives (nebi#731 "What the version list shows"). */
+export type VersionState = 'not-pushed' | 'server-only' | 'on-server'
 
-/** Every version the rail shows, newest first: server-only versions sit above local ones. */
-export function railVersions(p: Project): (Version & { serverOnly: boolean })[] {
-  return [
-    ...p.serverOnly.map((v) => ({ ...v, serverOnly: true })),
-    ...p.versions.map((v) => ({ ...v, serverOnly: false })),
-  ].sort((a, b) => b.number - a.number)
+export type RailVersion = Version & { serverOnly: boolean; state: VersionState }
+
+/** True when this machine has a version the server doesn't. */
+export function isUnpushed(p: Project, v: Version) {
+  return p.serverVersion != null && v.number > p.serverVersion
+}
+
+export function versionState(p: Project, v: Version, serverOnly: boolean): VersionState {
+  if (serverOnly) return 'server-only'
+  if (p.serverVersion == null || isUnpushed(p, v)) return 'not-pushed'
+  return 'on-server'
+}
+
+/**
+ * Every version the rail shows, in chain order, newest first (nebi#731: ordered by base, not by time).
+ * While split, this machine's unpushed versions come first, then the server's new ones, then the shared history.
+ */
+export function railVersions(p: Project): RailVersion[] {
+  const tag = (v: Version, serverOnly: boolean): RailVersion => ({ ...v, serverOnly, state: versionState(p, v, serverOnly) })
+  const local = [...p.versions].sort((a, b) => b.number - a.number)
+  const server = [...p.serverOnly].sort((a, b) => b.number - a.number).map((v) => tag(v, true))
+  if (p.split) {
+    const mine = local.filter((v) => isUnpushed(p, v)).map((v) => tag(v, false))
+    const shared = local.filter((v) => !isUnpushed(p, v)).map((v) => tag(v, false))
+    return [...mine, ...server, ...shared]
+  }
+  // Not split: server-only versions are newer than everything here and are about to be pulled.
+  return [...server, ...local.map((v) => tag(v, false))]
+}
+
+/** This machine's unpushed versions, oldest first. */
+export function unpushed(p: Project) {
+  return p.versions.filter((v) => isUnpushed(p, v)).sort((a, b) => a.number - b.number)
 }
 
 export function newestLocal(p: Project) {
   return Math.max(...p.versions.map((v) => v.number))
 }
 
-/**
- * Sync markers from the 2026-09-24 sync: laptop = newest on this machine, server = newest on
- * the server. When both point at the same version they merge into "In sync" (delight 2925:25499).
- */
-export function syncMarker(p: Project, n: number): SyncMarker {
-  if (p.serverVersion == null) return null
-  const here = newestLocal(p)
-  if (here === p.serverVersion) return n === here ? 'in-sync' : null
-  if (n === here) return 'newest-here'
-  if (n === p.serverVersion) return 'newest-on-server'
-  return null
+/* ------------------------------------------------------------------ */
+/* The line beside each row (Figma `Version timeline / Rail` 3368:20402) */
+/* ------------------------------------------------------------------ */
+
+/** Solid = on the server, dashed = only on this machine, none = no line. */
+export type Stroke = 'solid' | 'dashed' | null
+
+export type Gutter = {
+  /** Two lines while split: the left one is the server's, the right one this machine's. */
+  lanes: 1 | 2
+  /** Which line the dot sits on. */
+  dotLane: 0 | 1
+  hollow: boolean
+  /** Line segments above and below the dot, on the dot's line. */
+  above: Stroke
+  below: Stroke
+  /** A line running past this row on the other lane (the right one while split). */
+  pass: Stroke
+  /** The right line curves into this row's dot: the version both lines start from. */
+  join: boolean
 }
 
-/** "versions 6 and 7", "version 7", "versions 4, 5 and 6". */
-export function listVersions(numbers: number[]) {
-  if (numbers.length === 1) return `version ${numbers[0]}`
-  return `versions ${numbers.slice(0, -1).join(', ')} and ${numbers.at(-1)}`
+export function gutters(p: Project, rows: RailVersion[]): Gutter[] {
+  const lanes = p.split ? 2 : 1
+  const mineCount = rows.filter((r) => r.state === 'not-pushed').length
+  const serverCount = rows.filter((r) => r.serverOnly).length
+  return rows.map((r, i) => {
+    const prev = rows[i - 1]
+    const next = rows[i + 1]
+    if (!p.split) {
+      return {
+        lanes: 1, dotLane: 0, hollow: r.state === 'not-pushed', join: false, pass: null,
+        above: prev ? (prev.state === 'not-pushed' ? 'dashed' : 'solid') : null,
+        below: next ? (r.state === 'not-pushed' ? 'dashed' : 'solid') : null,
+      }
+    }
+    if (r.state === 'not-pushed') {
+      return { lanes, dotLane: 1, hollow: true, join: false, pass: null, above: i > 0 ? 'dashed' : null, below: 'dashed' }
+    }
+    if (r.serverOnly) {
+      return { lanes, dotLane: 0, hollow: false, join: false, pass: mineCount ? 'dashed' : null, above: i > mineCount ? 'solid' : null, below: 'solid' }
+    }
+    const isBase = i === mineCount + serverCount
+    return {
+      lanes, dotLane: 0, hollow: false, join: isBase && mineCount > 0, pass: null,
+      above: isBase && serverCount === 0 ? null : 'solid',
+      below: next ? 'solid' : null,
+    }
+  })
 }

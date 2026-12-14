@@ -11,6 +11,7 @@ import { changeSummary } from '@/data/sample'
 import { thisMachinePlatform } from '@/lib/platforms'
 import { draftToToml, parseToml } from '@/lib/toml'
 import { cn } from '@/lib/utils'
+import { VersionRef } from '@/components/details/VersionRef'
 import { useStore } from '@/state/store'
 
 type Mode = 'gui' | 'toml'
@@ -204,7 +205,7 @@ export default function CreateVersion() {
             <div className="flex flex-col gap-1.5">
               <h1 className="font-bold text-3xl text-foreground">New version of {project.name}</h1>
               <p className="text-muted-foreground-strong text-sm">
-                Starts from version {base.number}’s environment. Version {base.number} stays as it is.
+                Starts from <VersionRef version={base} />. That version stays as it is, and the new one goes on top of the newest.
               </p>
             </div>
             <EditorModeSwitch mode={mode} onSwitch={switchMode} />
@@ -221,13 +222,13 @@ export default function CreateVersion() {
                   value={platforms}
                   onChange={setPlatforms}
                   error={platformsError}
-                  description={`Starts with version ${base.number}’s platforms. For uncommon platforms, type pixi’s name (e.g. linux-ppc64le).`}
+                  description={`Starts with that version’s platforms. For uncommon platforms, type pixi’s name (e.g. linux-ppc64le).`}
                 />
               </FormSection>
               <FormSection
                 id="packages"
                 title="Packages"
-                intro={`Starts with version ${base.number}’s packages. Leave the version blank to allow any version.`}
+                intro={`Starts with that version’s packages. Leave the version blank to allow any version.`}
               >
                 <PackagesEditor
                   requested={requested}
@@ -241,7 +242,7 @@ export default function CreateVersion() {
             <FormSection
               id="toml"
               title="pixi.toml"
-              intro={`Starts with version ${base.number}’s pixi.toml. Tags and the description aren’t part of pixi.toml, so they’re set below.`}
+              intro={`Starts with that version’s pixi.toml. Tags and the description aren’t part of pixi.toml, so they’re set below.`}
             >
               <div className="flex flex-col gap-1">
                 <TomlEditor value={toml} onChange={setToml} invalid={!!tomlError} describedBy={tomlError ? 'toml-error' : undefined} />
@@ -302,7 +303,7 @@ export default function CreateVersion() {
             <DialogTitle>Discard new version?</DialogTitle>
           </DialogHeader>
           <p className="text-muted-foreground-strong text-sm">
-            Your changes are discarded. Version {base.number} stays as it is.
+            Your changes are discarded. <VersionRef version={base} lead /> stays as it is.
           </p>
           <DialogFooter>
             <DialogClose render={<Button variant="secondary" />}>Go back</DialogClose>

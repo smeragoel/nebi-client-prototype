@@ -1,17 +1,20 @@
 import { ArrowDown, ArrowUp, Ellipsis, RefreshCw, Search } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { FilterMenu, JobStatusBadge, useNow } from '@/components/jobs/job-parts'
+import { FilterMenu, JobName, JobStatusBadge, useNow } from '@/components/jobs/job-parts'
 import { Button } from '@/components/ui/button'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuPortal, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { Input } from '@/components/ui/input'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
-import { isActive, type Job, JOB_STATUS_LABEL, JOB_TYPE_LABEL, type JobStatus, type JobType, jobDuration, relativeTime } from '@/data/jobs'
+import { isActive, isCancellable, type Job, JOB_STATUS_LABEL, JOB_TYPE_LABEL, type JobStatus, type JobType, jobDuration, relativeTime } from '@/data/jobs'
 import { cn } from '@/lib/utils'
 import { useStore } from '@/state/store'
 
 const STATUS_OPTIONS = (Object.keys(JOB_STATUS_LABEL) as JobStatus[]).map((s) => ({ value: s, label: JOB_STATUS_LABEL[s] }))
-const TYPE_OPTIONS = (Object.keys(JOB_TYPE_LABEL) as JobType[]).map((t) => ({ value: t, label: JOB_TYPE_LABEL[t] }))
+/** One A-to-Z list, no groups (05d 3395:25311). */
+const TYPE_OPTIONS = (Object.keys(JOB_TYPE_LABEL) as JobType[])
+  .map((t) => ({ value: t, label: JOB_TYPE_LABEL[t] }))
+  .sort((a, b) => a.label.localeCompare(b.label))
 const REFRESH_MS = 700
 
 /** Figma `05a` 2399:7084: background jobs on this machine. */
@@ -80,7 +83,7 @@ export default function Jobs() {
           />
         </div>
         <FilterMenu label="Status" value={status} options={STATUS_OPTIONS} onChange={setStatus} />
-        <FilterMenu label="Job type" value={type} options={TYPE_OPTIONS} onChange={setType} />
+        <FilterMenu label="Job type" value={type} options={TYPE_OPTIONS} onChange={setType} allLabel="All job types" />
         <FilterMenu label="Project" value={project} options={projectOptions} onChange={setProject} searchable />
       </div>
 
@@ -147,7 +150,7 @@ function JobRow({ job: j, projectName, now }: { job: Job; projectName: string; n
     <TableRow className="cursor-pointer" onClick={openRow}>
       <TableCell className="h-10 whitespace-nowrap py-2">
         <Link to={to} className="underline-offset-4 hover:underline focus-visible:underline">
-          {JOB_TYPE_LABEL[j.type]}
+          <JobName job={j} />
         </Link>
       </TableCell>
       <TableCell className="h-10 py-2">
@@ -174,7 +177,7 @@ function JobRow({ job: j, projectName, now }: { job: Job; projectName: string; n
               <DropdownMenuItem disabled={!exists} onClick={() => navigate(`/projects/${j.projectId}`)}>
                 View project
               </DropdownMenuItem>
-              {isActive(j) && <DropdownMenuItem onClick={() => cancelJob(j.id)}>Cancel job</DropdownMenuItem>}
+              {isActive(j) && isCancellable(j) && <DropdownMenuItem onClick={() => cancelJob(j.id)}>Cancel job</DropdownMenuItem>}
             </DropdownMenuContent>
           </DropdownMenuPortal>
         </DropdownMenu>

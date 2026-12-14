@@ -24,7 +24,7 @@ export const PROJECT_TOUR: TourStep[] = [
     id: 'versions',
     targets: ['rail'],
     title: 'Every change is a new version',
-    body: 'A version is a saved snapshot of this project’s packages. Versions never change, so you can always go back to one.',
+    body: 'A version is a saved snapshot of this project’s packages. You can install any of them again later.',
     placement: 'right',
     pad: 8,
   },
@@ -54,7 +54,7 @@ export const PROJECT_TOUR: TourStep[] = [
     id: 'share',
     targets: ['share'],
     title: 'Share gives teammates access',
-    body: 'Add people or teams to this project on your Nebi server. They can see and pull its versions.',
+    body: 'Add people or groups to this project on your Nebi server. They can import it and pull its versions.',
     placement: 'bottom-end',
   },
   {

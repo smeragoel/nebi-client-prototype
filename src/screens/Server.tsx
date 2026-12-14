@@ -1,43 +1,55 @@
 import { Menu } from '@base-ui/react/menu'
-import { ChevronDown, RefreshCw, Server as ServerIcon } from 'lucide-react'
+import { ChevronDown, RefreshCw, TriangleAlert } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
-import { ConnectionDialog } from '@/components/server/ConnectionDialog'
-import { PullDialog } from '@/components/server/PullDialog'
+import { ConnectDialog, type ConnectStep, DisconnectDialog } from '@/components/server/ConnectionDialog'
+import { ImportDialog, type ImportKind } from '@/components/server/ImportDialog'
 import { ServerProjectsTable } from '@/components/server/ServerProjectsTable'
 import { ShareDialog } from '@/components/server/ShareDialog'
+import { Alert, AlertAction, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { ButtonGroup, ButtonGroupSeparator } from '@/components/ui/button-group'
 import { DropdownMenuContent, DropdownMenuItem, DropdownMenuPortal } from '@/components/ui/dropdown-menu'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
-import type { ServerProject } from '@/data/server'
+import type { Project } from '@/data/sample'
+import { DEFAULT_CONNECTION, NO_SIGN_IN_CONNECTION, type ServerProject } from '@/data/server'
 import { useStore } from '@/state/store'
 
 type Open =
-  | { kind: 'connect' | 'manage' }
-  | { kind: 'pull'; project: ServerProject; andInstall: boolean }
+  | { kind: 'connect'; step?: ConnectStep; reconnect?: boolean }
+  | { kind: 'disconnect' }
+  | { kind: 'import'; project: ServerProject; how: ImportKind }
   | { kind: 'share'; project: ServerProject }
 
-/** Figma `02a - Server (connected)` 2512:15552 and `02b - Server (disconnected)` 2043:28463. */
+/**
+ * Figma `02a - Server (connected)` 2512:15552, `02b - Server (disconnected)` 2043:28463, and the
+ * 02f states: sign-in expired 3401:26625 and a server with no sign-in 3401:26915.
+ */
 export default function Server() {
-  const { connection, serverProjects, disconnect, loadScenario } = useStore()
+  const { connection, serverProjects, connect, disconnect, loadScenario } = useStore()
   const [params, setParams] = useSearchParams()
   const [open, setOpen] = useState<Open | null>(null)
   const close = (next: boolean) => !next && setOpen(null)
 
-  // Deep links from /screens: `?state=disconnected|connected`, `?dialog=…&project=…`.
+  // Deep links from /screens: `?state=…`, `?dialog=…&project=…`.
   useEffect(() => {
     const state = params.get('state')
     const dialog = params.get('dialog')
     if (!state && !dialog) return
     if (state === 'disconnected') disconnect({ silent: true })
     if (state === 'connected') loadScenario('default')
+    if (state === 'expired') connect({ ...DEFAULT_CONNECTION, expired: true })
+    if (state === 'no-sign-in') connect(NO_SIGN_IN_CONNECTION)
     const project = serverProjects.find((p) => p.id === (params.get('project') ?? 'ml-baseline'))
-    if (dialog === 'connect' || dialog === 'manage') setOpen({ kind: dialog })
-    if (project && (dialog === 'pull' || dialog === 'pull-install')) setOpen({ kind: 'pull', project, andInstall: dialog === 'pull-install' })
+    if (dialog === 'connect') setOpen({ kind: 'connect' })
+    if (dialog === 'signin' || dialog === 'signin-refused' || dialog === 'signin-expired') {
+      setOpen({ kind: 'connect', step: dialog === 'signin' ? 'signin' : dialog === 'signin-refused' ? 'refused' : 'expired' })
+    }
+    if (dialog === 'disconnect') setOpen({ kind: 'disconnect' })
+    if (project && (dialog === 'import' || dialog === 'import-install' || dialog === 'copy')) setOpen({ kind: 'import', project, how: dialog })
     if (project && dialog === 'share') setOpen({ kind: 'share', project })
     setParams({}, { replace: true })
-  }, [params, setParams, disconnect, loadScenario, serverProjects])
+  }, [params, setParams, connect, disconnect, loadScenario, serverProjects])
 
   return (
     <main className="flex flex-col gap-5 px-12 py-12">
@@ -53,9 +65,7 @@ export default function Server() {
             <h2 id="empty-title" className="font-semibold text-foreground text-xl leading-7">
               No server connected
             </h2>
-            <p className="max-w-xl text-muted-foreground-strong text-sm">
-              Connect your team’s Nebi server to browse and pull shared projects.
-            </p>
+            <p className="max-w-xl text-muted-foreground-strong text-sm">Connect your team’s Nebi server to browse and import shared projects.</p>
             <Button className="mt-2" onClick={() => setOpen({ kind: 'connect' })}>
               Connect server
             </Button>
@@ -63,109 +73,155 @@ export default function Server() {
         </>
       )}
 
-      {(open?.kind === 'connect' || open?.kind === 'manage') && (
-        <ConnectionDialog mode={open.kind} open onOpenChange={close} />
+      {open?.kind === 'connect' && (
+        <ConnectDialog open onOpenChange={close} initialStep={open.step} reconnect={open.reconnect} />
       )}
-      {open?.kind === 'pull' && <PullDialog project={open.project} andInstall={open.andInstall} open onOpenChange={close} />}
+      {open?.kind === 'disconnect' && <DisconnectDialog open onOpenChange={close} />}
+      {open?.kind === 'import' && <ImportDialog project={open.project} kind={open.how} open onOpenChange={close} />}
       {open?.kind === 'share' && <ShareDialog project={open.project} open onOpenChange={close} />}
     </main>
   )
 }
 
 function Connected({ onOpen }: { onOpen: (open: Open) => void }) {
-  const { connection, serverProjects, syncedAt, syncing, refreshServer } = useStore()
+  const { connection, serverProjects, projects, syncedAt, syncing, refreshServer } = useStore()
   const now = useNow()
   if (!connection) return null
+  const signIn = connection.auth !== 'none'
+  const expired = !!connection.expired
 
   return (
     <>
-      <div className="flex items-center justify-between gap-4">
-        <div className="flex flex-col gap-3">
-          <h1 className="font-bold text-3xl text-foreground">Server</h1>
-          {/* 02a note 3: the URL is promoted out of the facts row, which also sets this page apart from Registries. */}
-          <div className="flex flex-col gap-1">
-            <span className="font-medium text-muted-foreground text-sm">Connected to</span>
-            <span className="flex items-center gap-2 font-semibold text-base text-foreground leading-5">
-              <ServerIcon className="size-4" aria-hidden />
-              {connection.url}
-            </span>
-          </div>
-        </div>
-        <Button variant="outline" onClick={() => onOpen({ kind: 'manage' })}>
-          Manage connection
-        </Button>
-      </div>
+      <h1 className="font-bold text-3xl text-foreground">Server</h1>
 
-      <dl className="flex gap-10">
-        <div className="flex flex-col gap-0.5">
-          <dt className="font-medium text-foreground text-sm leading-6">Signed in as</dt>
-          <dd className="text-foreground text-sm">{connection.signedInAs}</dd>
-        </div>
-        <div className="flex flex-col gap-0.5">
-          <dt className="flex items-center gap-2.5 font-medium text-foreground text-sm">
-            Last synced
+      {/* Smera's row (3451:67497, formatted in 2512:15552): three facts, then Disconnect. */}
+      <div className="flex items-center justify-between gap-4">
+        <dl className="flex gap-12">
+          <Fact label="Connected to">{connection.url}</Fact>
+          {signIn ? <Fact label="Signed in as">{connection.signedInAs}</Fact> : <Fact label="Sign-in">This server has no sign-in</Fact>}
+          <Fact label="Last synced">
+            <span aria-live="polite">{syncing ? 'Syncing…' : ago(now - syncedAt)}</span>
             <Tooltip>
               <TooltipTrigger
-                render={<Button variant="secondary" size="icon-xs" onClick={refreshServer} disabled={syncing} aria-label="Refresh the server’s project list" />}
+                render={
+                  <Button
+                    variant="secondary"
+                    size="icon-xs"
+                    onClick={refreshServer}
+                    disabled={syncing || expired}
+                    aria-label="Refresh the server’s project list"
+                  />
+                }
               >
                 <RefreshCw className={syncing ? 'motion-safe:animate-spin' : undefined} />
               </TooltipTrigger>
               <TooltipContent>Refresh</TooltipContent>
             </Tooltip>
-          </dt>
-          <dd className="text-foreground text-sm" aria-live="polite">
-            {syncing ? 'Syncing…' : ago(now - syncedAt)}
-          </dd>
-        </div>
-      </dl>
+          </Fact>
+        </dl>
+        <Button variant="destructive" onClick={() => onOpen({ kind: 'disconnect' })}>
+          Disconnect
+        </Button>
+      </div>
+
+      {expired && (
+        <Alert variant="warning">
+          <TriangleAlert />
+          <AlertTitle>Sign-in expired</AlertTitle>
+          <AlertDescription>
+            Nothing syncs with {connection.url} until you sign in again. Projects on this machine keep working.
+          </AlertDescription>
+          <AlertAction>
+            <Button size="sm" onClick={() => onOpen({ kind: 'connect', step: 'signin', reconnect: true })}>
+              Sign in again
+            </Button>
+          </AlertAction>
+        </Alert>
+      )}
 
       <ServerProjectsTable
         projects={serverProjects}
-        actionsWidth="w-[180px]"
+        signIn={signIn}
+        actionsWidth="w-[224px]"
+        copiesHere={(p) => copiesOf(projects, p).length}
         actions={(p) => <RowActions project={p} onOpen={onOpen} />}
       />
     </>
   )
 }
 
+function Fact({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <div className="flex flex-col gap-0.5">
+      <dt className="text-muted-foreground text-xs">{label}</dt>
+      <dd className="flex h-6 items-center gap-1 text-foreground text-sm">{children}</dd>
+    </div>
+  )
+}
+
+/** Local projects linked to this server project (found through the link, nebi#734 change 5). */
+const copiesOf = (projects: Project[], sp: ServerProject) =>
+  projects.filter((x) => x.serverVersion != null && (x.serverName ?? x.name) === sp.name)
+
 /**
- * Pull and install is the default for the trusted team server, Pull only sits in the menu
- * (2026-08-27). A project already on this machine opens instead: one local checkout per
- * project (2026-09-15), so it can't be pulled twice.
+ * Not on this machine: Import and install, with Import in the menu. Already here: Open project (a menu
+ * of the copies when there are two or more, 3458:26898), and Import another copy in the menu (nebi#739
+ * change 7). Manage access is for Owner and Can edit only, and not on a server with no sign-in.
+ * While the sign-in has expired, everything that needs the server is disabled; Open project still works.
  */
 function RowActions({ project: p, onOpen }: { project: ServerProject; onOpen: (open: Open) => void }) {
-  const { projects, pulling, installing } = useStore()
+  const { connection, projects, importing, installing } = useStore()
   const navigate = useNavigate()
-  const local = projects.find((x) => (x.serverName ?? x.name) === p.name)
-  const busy = pulling?.serverId === p.id
-  const installingIt = busy && installing?.projectId === pulling?.localId
+  const copies = copiesOf(projects, p)
+  const busy = importing?.serverId === p.id
+  const installingIt = busy && installing?.projectId === importing?.localId
+  const expired = !!connection?.expired
+  const canShare = connection?.auth !== 'none' && p.role !== 'view'
+  const blocked = expired || importing != null
 
   return (
     <ButtonGroup aria-label={`Actions for ${p.name}`}>
       {busy ? (
-        <Button variant="outline" loading loadingText={installingIt ? 'Installing…' : 'Pulling…'} className="min-w-[117px]" />
-      ) : local ? (
-        <Button variant="outline" className="min-w-[117px]" onClick={() => navigate(`/projects/${local.id}`)}>
+        <Button variant="outline" loading loadingText={installingIt ? 'Installing…' : 'Importing…'} className="min-w-[117px]" />
+      ) : copies.length === 1 ? (
+        <Button variant="outline" className="min-w-[117px]" onClick={() => navigate(`/projects/${copies[0].id}`)}>
           Open project
         </Button>
+      ) : copies.length > 1 ? (
+        <Menu.Root>
+          <Menu.Trigger render={<Button variant="outline" className="min-w-[117px]" />}>Open project</Menu.Trigger>
+          <DropdownMenuPortal>
+            <DropdownMenuContent align="start">
+              {copies.map((c) => (
+                <DropdownMenuItem key={c.id} onClick={() => navigate(`/projects/${c.id}`)}>
+                  {c.name}
+                </DropdownMenuItem>
+              ))}
+            </DropdownMenuContent>
+          </DropdownMenuPortal>
+        </Menu.Root>
       ) : (
-        <Button variant="outline" onClick={() => onOpen({ kind: 'pull', project: p, andInstall: true })} disabled={pulling != null}>
-          Pull and install
+        <Button variant="outline" onClick={() => onOpen({ kind: 'import', project: p, how: 'import-install' })} disabled={blocked}>
+          Import and install
         </Button>
       )}
       <ButtonGroupSeparator />
       <Menu.Root>
-        <Menu.Trigger render={<Button variant="outline" size="icon" aria-label={`More actions for ${p.name}`} />}>
+        <Menu.Trigger render={<Button variant="outline" size="icon" aria-label={`More actions for ${p.name}`} disabled={expired || busy} />}>
           <ChevronDown />
         </Menu.Trigger>
         <DropdownMenuPortal>
           <DropdownMenuContent align="end">
-            {!local && !busy && (
-              <DropdownMenuItem disabled={pulling != null} onClick={() => onOpen({ kind: 'pull', project: p, andInstall: false })}>
-                Pull project
+            {copies.length > 0 ? (
+              <DropdownMenuItem disabled={importing != null} onClick={() => onOpen({ kind: 'import', project: p, how: 'copy' })}>
+                Import another copy
+              </DropdownMenuItem>
+            ) : (
+              <DropdownMenuItem disabled={importing != null} onClick={() => onOpen({ kind: 'import', project: p, how: 'import' })}>
+                Import
               </DropdownMenuItem>
             )}
-            <DropdownMenuItem onClick={() => onOpen({ kind: 'share', project: p })}>Manage access</DropdownMenuItem>
+            {canShare && <DropdownMenuItem onClick={() => onOpen({ kind: 'share', project: p })}>Manage access</DropdownMenuItem>}
           </DropdownMenuContent>
         </DropdownMenuPortal>
       </Menu.Root>

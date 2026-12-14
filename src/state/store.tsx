@@ -1,10 +1,11 @@
 import { createContext, type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { listVersions } from '@/components/details/sync'
+import { unpushed } from '@/components/details/sync'
 import { toast } from '@/components/ui/toast'
 import { installLines, isActive, type Job, JOB_TYPE_LABEL, type JobType, lockLines, restoreLines, sampleJobs, SANDBOX_INSTALL_ERROR, sandboxDownloadLines, sandboxErrorLines } from '@/data/jobs'
-import { changeSummary, INITIAL_PROJECTS, ME, type Project, project1History, type Publication, publicationRef, resolve, type Version } from '@/data/sample'
-import { type Connection, DEFAULT_CONNECTION, INITIAL_SERVER_PROJECTS, type Principal, type Role, type ServerProject } from '@/data/server'
+import { VersionRef } from '@/components/details/VersionRef'
+import { conflictProject1, INITIAL_PROJECTS, ME, newVersionId, type Project, project1History, type Publication, publicationRef, resolve, tagConflictProject1, type Version } from '@/data/sample'
+import { type Connection, DEFAULT_CONNECTION, INITIAL_SERVER_PROJECTS, type Principal, type Role, SAM, type ServerProject } from '@/data/server'
 import type { ProjectDraft } from '@/lib/toml'
 
 /** Install runs as two steps in the real env_install job: download, then link. */
@@ -19,7 +20,7 @@ export type NewProjectDraft = ProjectDraft & Pick<Version, 'tags' | 'description
 export type VersionDraft = Pick<Version, 'channels' | 'platforms' | 'requested' | 'tags' | 'description'> & { base: number }
 
 /** Sample-data setups reachable from /screens, for states the default data can't show. */
-export type Scenario = 'default' | 'empty-not-connected' | 'empty-connected'
+export type Scenario = 'default' | 'empty-not-connected' | 'empty-connected' | 'conflict' | 'tag-conflict'
 
 type Store = {
   projects: Project[]
@@ -49,21 +50,34 @@ type Store = {
 
   /** The one Nebi server this client talks to, or null (02b). */
   connection: Connection | null
+  /** Stores the connection once the server accepted it (after the browser sign-in, or at once with no sign-in). */
   connect: (connection: Connection) => void
-  updateConnection: (connection: Connection) => void
-  /** Pulled projects stay on this machine and keep working; they just stop syncing. */
+  /** Imported projects stay on this machine and keep working; they just stop syncing. */
   disconnect: (opts?: { silent?: boolean }) => void
   /** Projects on the server this account can open (02a). */
   serverProjects: ServerProject[]
   syncedAt: number
   syncing: boolean
   refreshServer: () => void
-  /** The pull that's running. `localId` is set once the pull lands and the install starts. */
-  pulling: { serverId: string; localId: string | null } | null
-  /** Pulls a server project under `localName`, then installs it when `andInstall`. `onOpen` backs the toast's Open project. */
-  pullFromServer: (serverId: string, localName: string, andInstall: boolean, onOpen: (localId: string) => void) => void
+  /** The import that's running. `localId` is set once the import lands and the install starts. */
+  importing: { serverId: string; localId: string | null } | null
+  /** Imports a server project as a new local project named `localName`, then installs it when `andInstall`. */
+  importFromServer: (serverId: string, localName: string, andInstall: boolean, onOpen: (localId: string) => void) => void
+  /** First push of a project with no server link: creates the server project as `serverName`, with this user as owner. */
+  firstPush: (projectId: string, upTo: number, serverName: string) => void
+  /** Removes a project's server link and its copy of the server's line. Nothing changes on the server (nebi#734 51). */
+  unlink: (projectId: string) => void
   /** Gives, changes or (role null) removes someone's access to a server project. `at` puts a new row back where it was (Undo). */
   setAccess: (serverId: string, principal: Principal, role: Role | null, at?: number) => void
+
+  /**
+   * Settles a split project (nebi#731 "A refused push"). `keep`: this machine's unpushed versions are rebased onto the
+   * server's line (files unchanged, new IDs) and, with `push`, pushed. `server`: they're deleted (the installed one is
+   * uninstalled first) and the server's line is pulled; nothing is installed afterwards (Smera, 2026-12-13).
+   */
+  resolveSplit: (projectId: string, choice: 'keep' | 'server', opts: { push: boolean; upTo?: number }) => void
+  /** Deletes an unpushed head version; an installed one is uninstalled first (nebi#731 Delete). */
+  deleteVersion: (projectId: string, version: number) => void
 
   /** Background jobs on this machine, newest first (05 Jobs). */
   jobs: Job[]
@@ -105,7 +119,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const [serverProjects, setServerProjects] = useState(INITIAL_SERVER_PROJECTS)
   const [syncedAt, setSyncedAt] = useState(() => Date.now() - 2 * 60_000)
   const [syncing, setSyncing] = useState(false)
-  const [pulling, setPulling] = useState<Store['pulling']>(null)
+  const [importing, setImporting] = useState<Store['importing']>(null)
   const [jobs, setJobs] = useState(() => sampleJobs())
   const jobsRef = useRef(jobs)
   const navigate = useNavigate()
@@ -174,7 +188,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       const v = find(projectId)?.versions.find((x) => x.number === version)
       const fails = projectId === FAILING_INSTALL
       const pending = fails ? sandboxDownloadLines : v ? installLines(v) : []
-      const jobId = addJob('env_install', projectId, ['Running: pixi install -v'], { pending, version })
+      const jobId = addJob('install', projectId, ['Running: pixi install -v'], { pending, version })
       setInstalling({ projectId, version, step: 1, jobId })
       // sandbox's download always drops: the job fails in step 1 and nothing is installed. Project details
       // and the Projects list show the failure until the next install starts (Option B).
@@ -190,8 +204,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
               error: SANDBOX_INSTALL_ERROR,
             }))
             toast.add({
-              title: `Version ${version} couldn’t install`,
-              description: 'A package download failed while installing.',
+              title: 'Version couldn’t install',
+              description: v ? <><VersionRef version={v} lead />. A package download failed while installing.</> : 'A package download failed while installing.',
               type: 'error',
               actionProps: { children: 'View job', onClick: () => navigate(`/jobs/${jobId}`) },
             })
@@ -218,7 +232,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
             setInstallDone({ projectId, version, jobId })
             timers.current.push(window.setTimeout(() => setInstallDone(null), INSTALL_DONE_MS))
           } else {
-            toast.add({ title: `Version ${version} installed`, description: 'Ready to use on this machine.', type: 'success' })
+            toast.add({ title: 'Version installed', description: v ? <><VersionRef version={v} lead />. Ready to use on this machine.</> : 'Ready to use on this machine.', type: 'success' })
           }
         }, STEP_MS * 2),
       ]
@@ -240,7 +254,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       const cleanup =
         job.status === 'queued'
           ? []
-          : job.type === 'env_install'
+          : job.type === 'install'
             ? [`Cleaning up job artifact: ${p?.path ?? '/home/user/project'}/.pixi/envs`]
             : restoreLines
       updateJob(jobId, (j) => ({ status: 'cancelled', endedAt: j.startedAt ? Date.now() : null, log: [...j.log, ...cleanup], pending: [] }))
@@ -253,12 +267,14 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     (projectId: string) => {
       const p = find(projectId)
       update(projectId, () => ({ installedVersion: null, size: null }))
-      addJob('env_uninstall', projectId, [`Removing installed environment at: ${p?.path}/.pixi/envs`, 'Environment uninstalled successfully'], {
+      addJob('uninstall', projectId, [`Removing installed environment at: ${p?.path}/.pixi/envs`, 'Environment uninstalled successfully'], {
         seconds: 1,
+        version: p?.installedVersion ?? undefined,
       })
+      const was = p?.versions.find((x) => x.number === p.installedVersion)
       toast.add({
-        title: `Version ${p?.installedVersion ?? ''} uninstalled`.replace('  ', ' '),
-        description: p?.size ? `Freed ${p.size} on this machine.` : undefined,
+        title: 'Version uninstalled',
+        description: was ? <><VersionRef version={was} lead />{p?.size ? `. Freed ${p.size} on this machine.` : '.'}</> : p?.size ? `Freed ${p.size} on this machine.` : undefined,
       })
     },
     [update, addJob],
@@ -278,19 +294,27 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         const target = Math.min(upTo ?? newest, newest)
         const sent = local.filter((n) => n > (p?.serverVersion ?? 0) && n <= target)
         const left = local.filter((n) => n > target)
+        const one = sent.length === 1 ? p?.versions.find((x) => x.number === sent[0]) : undefined
         pushingRef.current = null
         setPushing(null)
-        update(projectId, () => ({ serverVersion: target }))
+        // A pushed tag takes over the server's tag (nebi#731 Tags), so the warning about it is settled.
+        update(projectId, () => ({ serverVersion: target, serverTagMove: undefined }))
+        addJob('push', projectId, ['Pushing versions to the server', 'Push finished'], { seconds: 1 })
         toast.add({
-          title: `${capitalize(listVersions(sent))} pushed`,
-          description: left.length
-            ? `${capitalize(listVersions(left))} ${left.length === 1 ? 'is' : 'are'} still only on this machine.`
-            : 'This machine and the server are in sync.',
+          title: one ? 'Version pushed' : `${sent.length} versions pushed`,
+          description: (
+            <>
+              {one && <><VersionRef version={one} lead />. </>}
+              {left.length
+                ? `${left.length === 1 ? '1 version is' : `${left.length} versions are`} still only on this machine.`
+                : 'This machine and the server are in sync.'}
+            </>
+          ),
           type: 'success',
         })
       }, PUSH_MS)
     },
-    [update],
+    [update, addJob],
   )
 
   const pull = useCallback(
@@ -302,9 +326,14 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         const local = p.versions.map((v) => ({ ...v, tags: v.tags.filter((t) => !movedTags.has(t)) }))
         return { versions: [...local, ...p.serverOnly], serverOnly: [] }
       })
-      toast.add({ title: `Version ${pulled.join(', ')} pulled`, description: 'It is on this machine now. Install it to use it.', type: 'success' })
+      addJob('pull', projectId, ['Pulling new versions from the server', 'Pull finished'], { seconds: 1 })
+      toast.add({
+        title: pulled.length === 1 ? '1 new version pulled' : `${pulled.length} new versions pulled`,
+        description: 'It’s in the version list. Nothing was installed.',
+        type: 'success',
+      })
     },
-    [update],
+    [update, addJob],
   )
 
   const create = useCallback(
@@ -321,6 +350,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         versions: [
           {
             number: 1,
+            id: newVersionId(),
             description: draft.description,
             author: ME,
             ageDays: 0,
@@ -345,7 +375,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       })
       toast.add({
         title: `${draft.name} created`,
-        description: andInstall ? 'Version 1 is saved. Installing it now.' : 'Version 1 is saved on this machine. Install it when you need it.',
+        description: andInstall ? 'Its first version is saved. Installing it now.' : 'Its first version is saved on this machine. Install it when you need it.',
         type: 'success',
       })
       if (andInstall) install(id, 1, { toast: false })
@@ -362,6 +392,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       const base = p.versions.find((v) => v.number === draft.base)
       const version: Version = {
         number: n,
+        id: newVersionId(),
         description: draft.description,
         author: ME,
         ageDays: 0,
@@ -380,12 +411,16 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       current.current = current.current.map((x) => (x.id === projectId ? next : x))
       setProjects(current.current)
       setJustCreated({ projectId, version: n, at: Date.now() })
-      addJob('update', projectId, ['Writing custom pixi.toml content', ...lockLines], { seconds: 3 })
+      addJob('create_version', projectId, ['Writing custom pixi.toml content', ...lockLines], { seconds: 3, version: n })
 
-      const summary = base ? changeSummary(base.requested, draft.requested) : []
       toast.add({
-        title: `Version ${n} created`,
-        description: [`Started from version ${draft.base}`, ...summary].join(' · '),
+        title: 'Version created',
+        description: (
+          <>
+            <VersionRef version={version} lead />
+            {base && <>, from <VersionRef version={base} /></>}
+          </>
+        ),
         type: 'success',
         // Delight 2925:11253: the toast offers the next step when there's a server to push to.
         ...(p.serverVersion != null && !andInstall
@@ -400,7 +435,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
   const publish = useCallback(
     (projectId: string, version: number, next: Publication[]) => {
-      const before = find(projectId)?.versions.find((v) => v.number === version)?.publications ?? []
+      const pv = find(projectId)?.versions.find((v) => v.number === version)
+      const before = pv?.publications ?? []
       const refs = new Set(next.map(publicationRef))
       const was = new Set(before.map(publicationRef))
       const added = next.filter((x) => !was.has(publicationRef(x)))
@@ -412,9 +448,14 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       const names = (xs: Publication[]) => xs.map((x) => x.registry).join(', ')
       toast.add({
         title: added.length
-          ? `Version ${version} published to ${names(added)}`
-          : `Version ${version} unpublished from ${names(removed)}`,
-        description: added.length && removed.length ? `Unpublished from ${names(removed)}.` : undefined,
+          ? `Published to ${names(added)}`
+          : `Unpublished from ${names(removed)}`,
+        description: (
+          <>
+            {pv && <VersionRef version={pv} lead />}
+            {added.length > 0 && removed.length > 0 && `${pv ? '. ' : ''}Unpublished from ${names(removed)}.`}
+          </>
+        ),
         type: 'success',
       })
     },
@@ -426,29 +467,33 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     setInstalling(null)
     setInstallDone(null)
     setJustCreated(null)
-    const next = scenario === 'default' ? INITIAL_PROJECTS : []
+    const withP1 = (f: (p: Project) => Project) => INITIAL_PROJECTS.map((p) => (p.id === 'project-1' ? f(p) : p))
+    const next =
+      scenario === 'conflict'
+        ? withP1(conflictProject1)
+        : scenario === 'tag-conflict'
+          ? withP1(tagConflictProject1)
+          : scenario === 'default'
+            ? INITIAL_PROJECTS
+            : []
     current.current = next
     setProjects(next)
     setConnection(scenario === 'empty-not-connected' ? null : DEFAULT_CONNECTION)
     setServerProjects(INITIAL_SERVER_PROJECTS)
   }, [])
 
+  // No toast: the Server page itself shows the new connection (02e - Signed in, 3399:27135).
   const connect = useCallback((next: Connection) => {
     setConnection(next)
-    setSyncedAt(Date.now())
-    toast.add({ title: `Connected to ${next.url}`, description: 'Projects shared with you are listed on the Server page.', type: 'success' })
-  }, [])
-
-  const updateConnection = useCallback((next: Connection) => {
-    setConnection(next)
-    toast.add({ title: 'Connection updated', type: 'success' })
+    // An expired sign-in keeps the list from the last refresh (02f, 3401:26625).
+    setSyncedAt(next.expired ? Date.now() - 3 * 60 * 60_000 : Date.now())
   }, [])
 
   const disconnect = useCallback((opts?: { silent?: boolean }) => {
     const was = connectionRef.current
     setConnection(null)
     if (was && !opts?.silent) {
-      toast.add({ title: `Disconnected from ${was.url}`, description: 'Projects you pulled stay on this machine and keep working.' })
+      toast.add({ title: `Disconnected from ${was.url}`, description: 'Imported projects stay on this machine and keep working.' })
     }
   }, [])
 
@@ -469,7 +514,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     connectionRef.current = connection
   }, [connection])
 
-  const pullFromServer = useCallback(
+  const importFromServer = useCallback(
     (serverId: string, localName: string, andInstall: boolean, onOpen: (localId: string) => void) => {
       const sp = serverCurrent.current.find((x) => x.id === serverId)
       if (!sp) return
@@ -477,18 +522,12 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       const slug = localName.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'project'
       let id = slug
       for (let n = 2; taken.has(id); n++) id = `${slug}-${n}`
-      const n = sp.latestVersion
+      const n = Math.min(sp.versionCount, project1History().length)
       const open = { children: 'Open project', onClick: () => onOpen(id) }
 
-      setPulling({ serverId, localId: null })
-      // Figma `Toast confirmation` 2317:10140: one toast follows the job from start to finish.
-      const toastId = toast.add({
-        type: 'loading',
-        title: sp.name,
-        description: andInstall ? 'Pull and install job started' : 'Pull job started',
-        // Pull isn't a job, so there's no log to link to until the install starts. Stays up until it finishes.
-        timeout: 0,
-      })
+      setImporting({ serverId, localId: null })
+      // Figma `04c - Import toasts` 2371:29195: one toast follows the import from start to finish.
+      const toastId = toast.add({ type: 'loading', title: `Importing ${localName}…`, timeout: 0 })
 
       window.setTimeout(() => {
         const history = project1History().slice(0, n)
@@ -509,42 +548,71 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         setProjects(current.current)
 
         if (!andInstall) {
-          setPulling(null)
-          toast.update(toastId, {
-            type: 'success',
-            title: `${sp.name} pulled`,
-            description: `Version ${n} is on this machine. Install it when you need it.`,
-            actionProps: open,
-          })
+          setImporting(null)
+          toast.update(toastId, { type: 'success', title: `${localName} imported`, description: undefined, actionProps: open })
           return
         }
-        setPulling({ serverId, localId: id })
+        setImporting({ serverId, localId: id })
         const jobId = install(id, n, { toast: false })
         toast.update(toastId, {
-          description: `Pulled. Installing version ${n}…`,
+          title: `Installing ${localName}…`,
           actionProps: { children: 'View job', onClick: () => navigate(`/jobs/${jobId}`) },
         })
         window.setTimeout(() => {
-          setPulling(null)
+          setImporting(null)
           if (jobsRef.current.find((j) => j.id === jobId)?.status === 'cancelled') {
             toast.update(toastId, {
               type: 'info',
-              title: `${sp.name} pulled`,
-              description: `The install was cancelled. Version ${n} is on this machine; install it when you need it.`,
+              title: 'Installation cancelled',
+              description: `${localName} was imported, but its environment wasn’t installed.`,
               actionProps: open,
             })
             return
           }
-          toast.update(toastId, {
-            type: 'success',
-            title: `${sp.name} installed`,
-            description: `Version ${n} is ready to use on this machine.`,
-            actionProps: open,
-          })
+          toast.update(toastId, { type: 'success', title: `${localName} imported and installed`, actionProps: open })
         }, STEP_MS * 2 + 50)
       }, PULL_MS)
     },
     [install, navigate],
+  )
+
+  const firstPush = useCallback(
+    (projectId: string, upTo: number, serverName: string) => {
+      const p = find(projectId)
+      if (!p) return
+      const v = p.versions.find((x) => x.number === upTo)
+      if (serverName !== p.name) update(projectId, () => ({ serverName }))
+      push(projectId, upTo)
+      setServerProjects((all) => [
+        ...all,
+        {
+          id: `server-${projectId}`,
+          name: serverName,
+          owners: ['sam'],
+          role: 'owner',
+          versionCount: p.versions.filter((x) => x.number <= upTo).length,
+          latest: { id: v?.id ?? '', description: v?.description ?? '', pushedBy: 'sam', pushedAgo: 'just now' },
+          access: [{ principal: SAM, role: 'owner' }],
+        },
+      ])
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [push, update],
+  )
+
+  const unlink = useCallback(
+    (projectId: string) => {
+      update(projectId, () => ({
+        serverVersion: null,
+        serverName: undefined,
+        serverOnly: [],
+        split: false,
+        serverLink: undefined,
+        serverTagMove: undefined,
+        remotes: [],
+      }))
+    },
+    [update],
   )
 
   const setAccess = useCallback((serverId: string, principal: Principal, role: Role | null, at?: number) => {
@@ -563,17 +631,123 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     )
   }, [])
 
+  const resolveSplit = useCallback(
+    (projectId: string, choice: 'keep' | 'server', opts: { push: boolean; upTo?: number }) => {
+      const p = find(projectId)
+      if (!p?.split || p.serverVersion == null) return
+      const base = p.serverVersion
+      const mine = unpushed(p)
+      const shared = p.versions.filter((v) => v.number <= base)
+      const server = [...p.serverOnly].sort((a, b) => a.number - b.number).map((v, i) => ({ ...v, number: base + 1 + i }))
+      const lastServer = base + server.length
+      const n = mine.length
+      const withLatest = (list: Version[]) =>
+        list.map((v, i) => ({ ...v, tags: [...v.tags.filter((t) => t !== 'latest'), ...(i === list.length - 1 ? ['latest'] : [])] }))
+
+      if (choice === 'keep') {
+        // Files stay the same; each version gets a new ID and the time of the move (nebi#731 Rebase).
+        const moved = mine.map((v, i) => ({ ...v, number: lastServer + 1 + i, id: newVersionId(), justNow: true, hoursAgo: undefined, ageDays: 0 }))
+        const renumber = new Map(mine.map((v, i) => [v.number, moved[i].number]))
+        const keepNewest = moved.at(-1)?.number ?? lastServer
+        const pushTo = opts.push ? (opts.upTo != null ? renumber.get(opts.upTo) ?? keepNewest : keepNewest) : lastServer
+        const id = toast.add({
+          type: 'loading',
+          title: opts.push ? `Preparing ${n === 1 ? '1 version' : `${n} versions`} to push…` : `Updating your ${n === 1 ? 'version' : `${n} versions`}…`,
+          description: opts.push ? 'Then they’re pushed.' : undefined,
+          timeout: 0,
+        })
+        window.setTimeout(() => {
+          addJob('rebase', projectId, ['Pulling the server’s versions', `Moving ${n} versions onto the server’s latest`, 'Rebase finished'], { seconds: 1 })
+          update(projectId, (x) => ({
+            versions: withLatest([...shared, ...server, ...moved]),
+            serverOnly: [],
+            split: false,
+            serverVersion: lastServer,
+            installedVersion: x.installedVersion != null ? renumber.get(x.installedVersion) ?? x.installedVersion : null,
+            lastInstalledVersion: x.lastInstalledVersion != null ? renumber.get(x.lastInstalledVersion) ?? x.lastInstalledVersion : null,
+          }))
+          navigate(`/projects/${projectId}?v=${keepNewest}`, { replace: true })
+          if (!opts.push) {
+            toast.update(id, { type: 'success', title: `${n === 1 ? 'Your version is' : `Your ${n} versions are`} the latest`, description: 'Push when you’re ready.', timeout: 6000 })
+            return
+          }
+          toast.update(id, { title: `Pushing ${pushTo - lastServer === 1 ? '1 version' : `${pushTo - lastServer} versions`}…`, description: 'Your versions are now the latest.' })
+          window.setTimeout(() => {
+            addJob('push', projectId, ['Pushing versions to the server', 'Push finished'], { seconds: 1 })
+            update(projectId, () => ({ serverVersion: pushTo }))
+            const count = pushTo - lastServer
+            toast.update(id, {
+              type: 'success',
+              title: count === 1 ? '1 version pushed' : `${count} versions pushed`,
+              description: pushTo === keepNewest ? 'They’re now the latest on the server.' : 'Your other version is still only on this machine.',
+              timeout: 6000,
+            })
+          }, PUSH_MS)
+        }, PUSH_MS)
+        return
+      }
+
+      const wasInstalled = p.installedVersion != null && p.installedVersion > base
+      const id = toast.add({
+        type: 'loading',
+        title: `Deleting your ${n === 1 ? 'version' : `${n} versions`}…`,
+        description: wasInstalled ? 'The installed version is uninstalled first.' : undefined,
+        timeout: 0,
+      })
+      window.setTimeout(() => {
+        addJob('reset_to_server', projectId, [...(wasInstalled ? ['Uninstalling the installed version'] : []), `Deleting ${n} unpushed versions`, 'Pulling the server’s versions', 'Done'], { seconds: 2 })
+        update(projectId, (x) => ({
+          versions: withLatest([...shared, ...server]),
+          serverOnly: [],
+          split: false,
+          serverVersion: lastServer,
+          installedVersion: wasInstalled ? null : x.installedVersion,
+          size: wasInstalled ? null : x.size,
+        }))
+        navigate(`/projects/${projectId}?v=${lastServer}`, { replace: true })
+        toast.update(id, {
+          type: 'success',
+          title: n === 1 ? '1 version deleted' : `${n} versions deleted`,
+          description: wasInstalled ? 'Nothing is installed for this project.' : 'Your list matches the server.',
+          timeout: 6000,
+        })
+      }, PUSH_MS)
+    },
+    [update, addJob, navigate],
+  )
+
+  const deleteVersion = useCallback(
+    (projectId: string, version: number) => {
+      const p = find(projectId)
+      const v = p?.versions.find((x) => x.number === version)
+      if (!p || !v) return
+      const wasInstalled = p.installedVersion === version
+      const rest = p.versions.filter((x) => x.number !== version)
+      const newest = Math.max(...rest.map((x) => x.number))
+      update(projectId, () => ({
+        versions: rest.map((x) => ({ ...x, tags: [...x.tags.filter((t) => t !== 'latest'), ...(x.number === newest ? ['latest'] : [])] })),
+        installedVersion: wasInstalled ? null : p.installedVersion,
+        size: wasInstalled ? null : p.size,
+      }))
+      // Deleting a version isn't a job (nebi#739 change 10); only the uninstall before it is.
+      if (wasInstalled) addJob('uninstall', projectId, [`Removing installed environment at: ${p.path}/.pixi/envs`, 'Environment uninstalled successfully'], { seconds: 1 })
+      navigate(`/projects/${projectId}?v=${newest}`, { replace: true })
+      toast.add({ title: 'Version deleted', description: <><VersionRef version={v} lead />{wasInstalled ? '. It was uninstalled first. Nothing is installed for this project.' : '.'}</> })
+    },
+    [update, addJob, navigate],
+  )
+
   const dismissInstallDone = useCallback(() => setInstallDone(null), [])
 
   const value = useMemo(
     () => ({
       projects, installing, installDone, dismissInstallDone, pushing, install, uninstall, push, pull, create, createVersion, publish, justCreated, serverConnected, loadScenario,
-      connection, connect, updateConnection, disconnect, serverProjects, syncedAt, syncing, refreshServer, pulling, pullFromServer, setAccess,
-      jobs, cancelJob,
+      connection, connect, disconnect, serverProjects, syncedAt, syncing, refreshServer, importing, importFromServer, firstPush, unlink, setAccess,
+      jobs, cancelJob, resolveSplit, deleteVersion,
     }),
     [projects, installing, installDone, dismissInstallDone, pushing, install, uninstall, push, pull, create, createVersion, publish, justCreated, serverConnected, loadScenario,
-      connection, connect, updateConnection, disconnect, serverProjects, syncedAt, syncing, refreshServer, pulling, pullFromServer, setAccess,
-      jobs, cancelJob],
+      connection, connect, disconnect, serverProjects, syncedAt, syncing, refreshServer, importing, importFromServer, firstPush, unlink, setAccess,
+      jobs, cancelJob, resolveSplit, deleteVersion],
   )
   return <StoreContext.Provider value={value}>{children}</StoreContext.Provider>
 }
@@ -606,6 +780,3 @@ export function notBuilt(feature: string) {
   })
 }
 
-function capitalize(text: string) {
-  return text.charAt(0).toUpperCase() + text.slice(1)
-}

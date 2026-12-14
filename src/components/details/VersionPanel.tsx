@@ -1,4 +1,4 @@
-import { Check, ChevronDown, CircleCheck, CodeXml, Download, GitCompare, Import, PackageCheck, PackageX, Plus, RotateCw, Search, Server, SquareArrowUp, TriangleAlert, Upload, X } from 'lucide-react'
+import { Check, ChevronDown, CircleCheck, CodeXml, Copy, Download, Ellipsis, GitCompare, Import, Laptop, PackageCheck, PackageX, Plus, RotateCw, Search, Server, SquareArrowUp, Trash2, TriangleAlert, Upload, X } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { PersonAvatar } from '@/components/avatar'
@@ -7,8 +7,8 @@ import { Alert, AlertAction, AlertDescription, AlertTitle } from '@/components/u
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { CodeBlock, CodeBlockBody } from '@/components/ui/code-block'
-import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuPortal, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuPortal, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Spinner } from '@/components/ui/spinner'
@@ -16,37 +16,50 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { Tabs, TabsIndicator, TabsList, TabsPanel, TabsTab } from '@/components/ui/tabs'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { failedInstall } from '@/data/jobs'
-import { fullDate, ME, type Project, pixiToml, resolve, type Version } from '@/data/sample'
+import { fullDate, ME, type Project, pixiToml, resolve, type Version, versionName } from '@/data/sample'
+import { toast } from '@/components/ui/toast'
 import { notBuilt, useStore } from '@/state/store'
+import { FirstPushDialog } from '@/components/server/FirstPushDialog'
 import { PublishDialog } from './PublishDialog'
-import { listVersions, newestLocal } from './sync'
+import { DeleteVersionDialog, TagMoveDialog } from './SyncDialogs'
+import { VersionRef, VersionTitle } from './VersionRef'
+import { isUnpushed, unpushed, versionState } from './sync'
 
-/** Right panel of project details (Figma 2898:9525 installed, 2903:8908 not installed). */
-export function VersionPanel({ project, version: v, serverOnly }: { project: Project; version: Version; serverOnly: boolean }) {
+/**
+ * Right panel of project details. Header (chunk 2, Figma 2898:9525): the description is the title, with the tags,
+ * Published and Installed beside it; the meta line has the author, date, the 7-character ID with copy, and where the
+ * version lives. Toolbar (Smera, 2026-12-13): Push to server (only on a version that isn't pushed), Publish,
+ * Install or "Uninstall · size", and ⋯ holding Create new version, Compare versions and Delete.
+ */
+export function VersionPanel({
+  project,
+  version: v,
+  serverOnly,
+  onConflict,
+}: {
+  project: Project
+  version: Version
+  serverOnly: boolean
+  /** A push this machine can't make yet: opens the decision dialog for that version. */
+  onConflict: (upTo: number) => void
+}) {
   const navigate = useNavigate()
-  const [confirmOlder, setConfirmOlder] = useState(false)
   const [publishOpen, setPublishOpen] = useState(false)
-  const newer = project.versions.filter((x) => x.number > v.number).map((x) => x.number)
-  const newVersionPage = `/projects/${project.id}/new-version?from=${v.number}`
-
-  const createNewVersion = () => (newer.length > 0 ? setConfirmOlder(true) : navigate(newVersionPage))
   const installed = project.installedVersion === v.number
 
   return (
-    <section className="flex min-w-0 flex-1 flex-col gap-4" aria-label={`Version ${v.number}`}>
-      {/* UX review `01` (3170:12988 / 3170:13707): title and meta, the description, then one toolbar holding every
-          action on this version. Testers missed Compare in the rail header and buttons that all looked alike, so
-          Compare leads the row and Install is the only primary button. The meta line only states facts that are true. */}
+    <section className="flex min-w-0 flex-1 flex-col gap-4" aria-label={versionName(v)}>
       <div className="flex flex-col gap-3">
         <div className="flex flex-col gap-2">
-          <div className="flex min-h-7 items-center gap-2">
-            <h2 className="font-semibold text-foreground text-xl leading-7">Version {v.number}</h2>
+          <div className="flex min-h-7 flex-wrap items-center gap-2">
+            <h2 className="font-semibold text-foreground text-xl leading-7">
+              <VersionTitle version={v} />
+            </h2>
             {v.tags.map((t) => (
               <Badge key={t} variant="outline">
                 {t}
               </Badge>
             ))}
-            {/* UX review `03` 3189:14168: the rail's Published badge, after the tags. */}
             {v.publications.length > 0 && (
               <Badge variant="secondary">
                 <PackageCheck />
@@ -63,30 +76,27 @@ export function VersionPanel({ project, version: v, serverOnly }: { project: Pro
           <VersionMeta project={project} version={v} serverOnly={serverOnly} />
         </div>
 
-        <p className="text-base text-foreground">{v.description}</p>
-
-        <div className="flex flex-wrap items-center gap-2" role="toolbar" aria-label={`Version ${v.number} actions`}>
-          <Button variant="secondary" size="sm" onClick={() => navigate(`/projects/${project.id}/compare?from=${v.number}`)}>
-            <GitCompare />
-            Compare versions
-          </Button>
-          <Tooltip>
-            <TooltipTrigger
-              render={<Button variant="secondary" size="sm" disabled={serverOnly} onClick={createNewVersion} data-tour="create-version" />}
+        <div className="flex flex-wrap items-center gap-2" role="toolbar" aria-label="Version actions">
+          {!serverOnly && (
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => navigate(`/projects/${project.id}/new-version?from=${v.number}`)}
+              data-tour="create-version"
             >
               <Plus />
               Create new version
-            </TooltipTrigger>
-            <TooltipContent>
-              {serverOnly ? `Pull version ${v.number} first` : `Creates a new version based on version ${v.number}`}
-            </TooltipContent>
-          </Tooltip>
-          <PushAction project={project} version={v} serverOnly={serverOnly} />
-          <Button variant="secondary" size="sm" disabled={serverOnly} onClick={() => setPublishOpen(true)} data-tour="publish">
-            <Upload />
-            Publish
-          </Button>
+            </Button>
+          )}
+          <PushAction project={project} version={v} serverOnly={serverOnly} onConflict={onConflict} />
+          {!serverOnly && (
+            <Button variant="secondary" size="sm" onClick={() => setPublishOpen(true)} data-tour="publish">
+              <Upload />
+              Publish
+            </Button>
+          )}
           <InstallAction project={project} version={v} serverOnly={serverOnly} />
+          <MoreActions project={project} version={v} serverOnly={serverOnly} />
         </div>
 
         <InstallAlert project={project} version={v} />
@@ -98,29 +108,6 @@ export function VersionPanel({ project, version: v, serverOnly }: { project: Pro
       <EnvironmentSpec project={project} version={v} />
 
       <PublishDialog project={project} version={v} open={publishOpen} onOpenChange={setPublishOpen} />
-
-      {/* Figma 2916:10035: the latest version is offered as the other way forward, beside the older base. */}
-      <Dialog open={confirmOlder} onOpenChange={setConfirmOlder}>
-        <DialogContent className="max-w-[520px]">
-          <DialogHeader>
-            <DialogTitle>Start a new version from version {v.number}?</DialogTitle>
-            <DialogDescription>
-              Version {v.number} is older than the latest version, v{newestLocal(project)}.
-            </DialogDescription>
-          </DialogHeader>
-          <p className="text-foreground text-sm">
-            The new version starts with version {v.number}’s packages and settings. Changes made in {listVersions(newer)} won’t
-            carry over, but those versions stay in the history.
-          </p>
-          <DialogFooter>
-            <DialogClose render={<Button variant="ghost" className="sm:mr-auto" />}>Cancel</DialogClose>
-            <Button variant="secondary" onClick={() => navigate(`/projects/${project.id}/new-version?from=${newestLocal(project)}`)}>
-              Start from v{newestLocal(project)}
-            </Button>
-            <Button onClick={() => navigate(newVersionPage)}>Start from version {v.number}</Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
     </section>
   )
 }
@@ -133,10 +120,26 @@ function Dot() {
   )
 }
 
-/** Only facts that hold are shown: no "Not on the server yet", no "Not published" (2026-09-28 sync). */
+/** Author, date, the short ID (copyable), then where the version lives and where it's published. */
 function VersionMeta({ project, version: v, serverOnly }: { project: Project; version: Version; serverOnly: boolean }) {
-  const onServer = serverOnly || (project.serverVersion != null && v.number <= project.serverVersion)
+  const state = versionState(project, v, serverOnly)
   const refs = v.publications.map((p) => `${p.registry}/${p.repository}:${p.tag}`)
+  const copyId = async () => {
+    try {
+      await navigator.clipboard.writeText(v.id)
+      toast.add({ title: 'ID copied', description: v.id, type: 'success' })
+    } catch {
+      toast.add({ title: 'Couldn’t copy the ID', description: 'Your browser blocked clipboard access.', type: 'error' })
+    }
+  }
+  const where =
+    project.serverVersion == null
+      ? null
+      : state === 'server-only'
+        ? { icon: Server, text: 'Not downloaded' }
+        : state === 'not-pushed'
+          ? { icon: Laptop, text: project.split ? 'Can’t push yet' : 'Not pushed' }
+          : { icon: Server, text: 'On the server' }
 
   return (
     <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-muted-foreground-strong text-sm">
@@ -145,12 +148,22 @@ function VersionMeta({ project, version: v, serverOnly }: { project: Project; ve
         {v.author.name}
         {v.author === ME && ' (you)'} · {v.justNow ? 'just now' : fullDate(v.ageDays)}
       </span>
-      {onServer && (
+      <Dot />
+      <span className="flex items-center gap-1">
+        <code className="font-mono text-xs">{v.id}</code>
+        <Tooltip>
+          <TooltipTrigger render={<Button variant="ghost" size="icon-xs" onClick={copyId} aria-label="Copy ID" />}>
+            <Copy />
+          </TooltipTrigger>
+          <TooltipContent>Copy ID</TooltipContent>
+        </Tooltip>
+      </span>
+      {where && (
         <>
           <Dot />
           <span className="flex items-center gap-1.5">
-            <Server className="size-3.5" aria-hidden />
-            {serverOnly ? 'On the server · not on this machine yet' : 'On the server'}
+            <where.icon className="size-3.5" aria-hidden />
+            {where.text}
           </span>
         </>
       )}
@@ -163,7 +176,6 @@ function VersionMeta({ project, version: v, serverOnly }: { project: Project; ve
               Published to {refs[0]}
             </span>
           ) : (
-            // More than one registry: a count, with the full list on hover.
             <Tooltip>
               <TooltipTrigger render={<span className="flex items-center gap-1.5 underline decoration-dotted underline-offset-4" tabIndex={0} />}>
                 <PackageCheck className="size-3.5" aria-hidden />
@@ -179,22 +191,46 @@ function VersionMeta({ project, version: v, serverOnly }: { project: Project; ve
 }
 
 /**
- * Figma 2898:9675: only on a version this machine has that the server doesn't yet. It pushes up to
- * this version; newer unpushed ones stay here (the rail's Push sends everything). When older
- * versions have to go too, the tooltip names them.
+ * Only on a version this machine has that the server doesn't. It pushes up to this version. While split, the push
+ * would be refused, so it opens the decision dialog instead; a tag that also moved on the server asks first.
  */
-function PushAction({ project, version: v, serverOnly }: { project: Project; version: Version; serverOnly: boolean }) {
-  const { push, pushing } = useStore()
-  if (serverOnly || project.serverVersion == null || v.number <= project.serverVersion) return null
-  const server = project.serverVersion
-  const sends = project.versions.map((x) => x.number).filter((n) => n > server && n <= v.number).sort((a, b) => a - b)
+function PushAction({
+  project,
+  version: v,
+  serverOnly,
+  onConflict,
+}: {
+  project: Project
+  version: Version
+  serverOnly: boolean
+  onConflict: (upTo: number) => void
+}) {
+  const { push, pushing, connection } = useStore()
+  const [tagOpen, setTagOpen] = useState(false)
+  const [firstOpen, setFirstOpen] = useState(false)
+  // A project with no server link: its first push creates the server project (04f 3401:27608).
+  if (!serverOnly && project.serverVersion == null && connection && !connection.expired) {
+    return (
+      <>
+        <Button variant="secondary" size="sm" disabled={pushing != null} onClick={() => setFirstOpen(true)} data-tour="push">
+          <SquareArrowUp />
+          Push to server
+        </Button>
+        {firstOpen && <FirstPushDialog project={project} upTo={v.number} open onOpenChange={setFirstOpen} />}
+      </>
+    )
+  }
+  if (serverOnly || project.serverVersion == null || !isUnpushed(project, v)) return null
+  const sends = unpushed(project).filter((x) => x.number <= v.number)
+  const tagMoves = project.serverTagMove != null && sends.some((x) => x.tags.includes(project.serverTagMove?.tag ?? ''))
+  const go = () => (project.split ? onConflict(v.number) : tagMoves ? setTagOpen(true) : push(project.id, v.number))
   const props = {
     variant: 'secondary',
     size: 'sm',
     loading: pushing?.projectId === project.id && pushing.upTo === v.number,
     loadingText: 'Pushing…',
     disabled: pushing != null && pushing.upTo !== v.number,
-    onClick: () => push(project.id, v.number),
+    onClick: go,
     'data-tour': 'push',
   } as const
   const label = (
@@ -203,12 +239,18 @@ function PushAction({ project, version: v, serverOnly }: { project: Project; ver
       Push to server
     </>
   )
-  if (sends.length === 1) return <Button {...props}>{label}</Button>
   return (
-    <Tooltip>
-      <TooltipTrigger render={<Button {...props} />}>{label}</TooltipTrigger>
-      <TooltipContent>Pushes {listVersions(sends)}</TooltipContent>
-    </Tooltip>
+    <>
+      {sends.length === 1 ? (
+        <Button {...props}>{label}</Button>
+      ) : (
+        <Tooltip>
+          <TooltipTrigger render={<Button {...props} />}>{label}</TooltipTrigger>
+          <TooltipContent className="max-w-80">Pushes this version and the {sends.length - 1 === 1 ? 'one' : sends.length - 1} before it</TooltipContent>
+        </Tooltip>
+      )}
+      <TagMoveDialog project={project} version={v} open={tagOpen} onOpenChange={setTagOpen} onConfirm={() => push(project.id, v.number)} />
+    </>
   )
 }
 
@@ -216,60 +258,111 @@ function PushAction({ project, version: v, serverOnly }: { project: Project; ver
 /* Install / Uninstall                                                 */
 /* ------------------------------------------------------------------ */
 
-/** The last toolbar action, with a muted note beside it: size on disk, or what an install replaces (3170:12988). */
-const BESIDE_BUTTON = 'text-muted-foreground-strong text-xs'
-
 function InstallAction({ project, version: v, serverOnly }: { project: Project; version: Version; serverOnly: boolean }) {
-  const { installing, install, pull } = useStore()
+  const { installing, install } = useStore()
   const [uninstallOpen, setUninstallOpen] = useState(false)
   const isInstalling = installing?.projectId === project.id && installing.version === v.number
-  const other = project.installedVersion
+  const other = project.versions.find((x) => x.number === project.installedVersion)
 
-  if (serverOnly) {
-    return (
-      <Button size="sm" onClick={() => pull(project.id)}>
-        <Download />
-        Pull version {v.number}
-      </Button>
-    )
-  }
+  // Not downloaded yet: listed from the server, nothing to install (nebi#739 Q10).
+  if (serverOnly) return null
 
-  if (other === v.number) {
+  if (other?.number === v.number) {
     return (
-      <div className="flex items-center gap-2">
+      <>
         <Button variant="secondary" size="sm" onClick={() => setUninstallOpen(true)}>
           <PackageX />
-          Uninstall
+          {project.size ? `Uninstall · ${project.size}` : 'Uninstall'}
         </Button>
-        {project.size && <span className={BESIDE_BUTTON}>{project.size} on disk</span>}
         <UninstallDialog project={project} open={uninstallOpen} onOpenChange={setUninstallOpen} />
-      </div>
+      </>
     )
   }
 
+  const button = (
+    <Button
+      size="sm"
+      loading={isInstalling}
+      loadingText="Installing…"
+      disabled={installing != null && !isInstalling}
+      onClick={() => install(project.id, v.number, { toast: false })}
+      data-tour="install"
+    />
+  )
+  const content = (
+    <>
+      <Import />
+      Install
+    </>
+  )
+  if (!other) return <Button {...button.props}>{content}</Button>
+  // "Replaces … on disk" moved into the tooltip (Smera, 2026-12-13). Tooltips wrap at 320px.
   return (
-    <div className="flex items-center gap-2">
-      <Button
-        size="sm"
-        loading={isInstalling}
-        loadingText="Installing…"
-        disabled={installing != null && !isInstalling}
-        onClick={() => install(project.id, v.number, { toast: false })}
-        data-tour="install"
-      >
-        <Import />
-        Install
-      </Button>
-      {other != null && (
-        <span className={BESIDE_BUTTON}>
-          Replaces{' '}
-          <Link to={`?v=${other}`} replace className="underline underline-offset-4 hover:text-primary">
-            v{other}
-          </Link>{' '}
-          on disk
-        </span>
-      )}
-    </div>
+    <Tooltip>
+      <TooltipTrigger render={button}>{content}</TooltipTrigger>
+      <TooltipContent className="max-w-80">
+        Installing this version replaces <VersionRef version={other} />. Only one version is installed at a time.
+      </TooltipContent>
+    </Tooltip>
+  )
+}
+
+/**
+ * ⋯ More actions: Compare versions, then Delete (Create new version is back in the toolbar, first; Smera 2026-12-14). Only the newest version
+ * that isn't pushed can be deleted (nebi#731); an installed one reads "Uninstall and delete" and is uninstalled first.
+ */
+function MoreActions({ project, version: v, serverOnly }: { project: Project; version: Version; serverOnly: boolean }) {
+  const navigate = useNavigate()
+  const [deleteOpen, setDeleteOpen] = useState(false)
+  const installed = project.installedVersion === v.number
+  const local = project.versions
+  const isHead = !serverOnly && v.number === Math.max(...local.map((x) => x.number))
+  const onServer = !serverOnly && !isUnpushed(project, v) && project.serverVersion != null
+  const reason = serverOnly
+    ? 'Not downloaded'
+    : local.length === 1
+      ? 'A project needs at least one version'
+      : onServer
+        ? 'On the server, so it can’t be deleted'
+        : !isHead
+          ? 'Delete the newer versions first'
+          : null
+
+  return (
+    <>
+      <DropdownMenu>
+        <Tooltip>
+          <TooltipTrigger render={<DropdownMenuTrigger variant="secondary" className="size-7 px-0" aria-label="More actions" data-tour="more-actions" />}>
+            <Ellipsis />
+          </TooltipTrigger>
+          <TooltipContent>More actions</TooltipContent>
+        </Tooltip>
+        <DropdownMenuPortal>
+          <DropdownMenuContent align="end" className="min-w-56">
+            <DropdownMenuItem onClick={() => (serverOnly ? notBuilt('Compare with a version that isn’t downloaded') : navigate(`/projects/${project.id}/compare?from=${v.number}`))}>
+              <GitCompare />
+              Compare versions
+            </DropdownMenuItem>
+            <DropdownMenuSeparator />
+            {reason ? (
+              <DropdownMenuItem disabled className="flex-col items-start gap-0.5">
+                <span className="flex items-center gap-2">
+                  <Trash2 className="size-4" />
+                  Delete version
+                </span>
+                <span className="pl-6 text-xs">{reason}</span>
+              </DropdownMenuItem>
+            ) : (
+              <DropdownMenuItem variant="destructive" onClick={() => setDeleteOpen(true)}>
+                <Trash2 />
+                {installed ? 'Uninstall and delete' : 'Delete version'}
+              </DropdownMenuItem>
+            )}
+          </DropdownMenuContent>
+        </DropdownMenuPortal>
+      </DropdownMenu>
+      <DeleteVersionDialog project={project} version={v} open={deleteOpen} onOpenChange={setDeleteOpen} />
+    </>
   )
 }
 
@@ -285,7 +378,7 @@ function InstallFailedAlert({ project, version: v }: { project: Project; version
   return (
     <Alert variant="destructive">
       <TriangleAlert aria-hidden />
-      <AlertTitle>Version {v.number} couldn’t install</AlertTitle>
+      <AlertTitle>This version couldn’t install</AlertTitle>
       <AlertDescription>A package download failed while installing.</AlertDescription>
       <AlertAction className="flex items-center gap-2">
         <Button variant="outline" size="xs" render={<Link to={`/jobs/${failed.id}`} />}>
@@ -312,7 +405,7 @@ function InstallAlert({ project, version: v }: { project: Project; version: Vers
     <div className="flex min-h-12 items-center justify-between gap-3 rounded-md bg-success py-2 pr-2 pl-4 text-success-foreground" role="status">
       <span className="flex items-center gap-2 font-medium text-sm">
         <CircleCheck className="size-4" aria-hidden />
-        Version {v.number} installed · ready to use on this machine
+        Installed · ready to use on this machine
       </span>
       {/* User test 7 Oct: View log went away the moment the install finished. */}
       <span className="flex items-center gap-2">
@@ -345,7 +438,7 @@ function InstallingStrip({ version: v, step, jobId }: { version: Version; step: 
     <div className="flex min-h-12 items-center justify-between gap-3 rounded-md bg-info py-2 pr-4 pl-4 text-info-foreground" role="status">
       <span className="flex items-center gap-2 font-medium text-sm">
         <Spinner size="sm" />
-        Installing version {v.number} · {step === 1 ? 'downloading packages (step 1 of 2)' : 'linking packages (step 2 of 2)'}
+        Installing · {step === 1 ? 'downloading packages (step 1 of 2)' : 'linking packages (step 2 of 2)'}
       </span>
       <span className="flex items-center gap-4">
         {line && (
@@ -396,9 +489,9 @@ function EnvironmentSpec({ project, version: v }: { project: Project; version: V
                 <CodeXml />
                 View pixi.lock
               </DropdownMenuItem>
-              <DropdownMenuItem onClick={() => notBuilt('Download archive')}>
+              <DropdownMenuItem onClick={() => notBuilt('Download pixi.toml and pixi.lock')}>
                 <Download />
-                Download archive
+                Download pixi.toml and pixi.lock (.zip)
               </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenuPortal>
@@ -498,7 +591,7 @@ function EnvironmentSpec({ project, version: v }: { project: Project; version: V
                     <TableCell className="h-10 py-2">{p.name}</TableCell>
                     <TableCell className="h-10 py-2">{p.version}</TableCell>
                     <TableCell className="h-10 py-2">{p.channel}</TableCell>
-                    <TableCell className="h-10 py-2">{p.size ?? '—'}</TableCell>
+                    <TableCell className="h-10 py-2">{p.size ?? 'Unknown'}</TableCell>
                   </TableRow>
                 ))}
                 {resolvedRows.length === 0 && <EmptyRow cols={4} query={query} />}
@@ -511,7 +604,10 @@ function EnvironmentSpec({ project, version: v }: { project: Project; version: V
       <Dialog open={tomlOpen} onOpenChange={setTomlOpen}>
         <DialogContent className="max-w-2xl">
           <DialogHeader>
-            <DialogTitle>pixi.toml · version {v.number}</DialogTitle>
+            <DialogTitle>pixi.toml</DialogTitle>
+            <DialogDescription>
+              <VersionRef version={v} lead />
+            </DialogDescription>
             <DialogDescription>{project.path}/pixi.toml</DialogDescription>
           </DialogHeader>
           <CodeBlock code={pixiToml(project, v)} className="w-full">

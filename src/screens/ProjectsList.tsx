@@ -1,21 +1,21 @@
 import { Menu } from '@base-ui/react/menu'
-import { ArrowDown, ArrowUp, ArrowUpDown, ChevronDown, CodeXml, Ellipsis, History, LayoutTemplate, Pencil, Plus, Search, Trash2, TriangleAlert } from 'lucide-react'
+import { ArrowDown, ArrowUp, ArrowUpDown, ChevronDown, CodeXml, LayoutTemplate, Plus, Search, TriangleAlert } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { UninstallDialog } from '@/components/UninstallDialog'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { ButtonGroup, ButtonGroupSeparator } from '@/components/ui/button-group'
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuPortal, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
+import { DropdownMenuContent, DropdownMenuItem, DropdownMenuPortal } from '@/components/ui/dropdown-menu'
 import { Input } from '@/components/ui/input'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { failedInstall } from '@/data/jobs'
-import type { Project } from '@/data/sample'
+import type { Project, Version } from '@/data/sample'
 import { newestLocal } from '@/components/details/sync'
 import { notBuilt, type Scenario, useStore } from '@/state/store'
 
-type SortKey = 'name' | 'version' | 'environment' | 'size' | 'remotes'
+type SortKey = 'name' | 'version' | 'environment' | 'size' | 'serverName' | 'status'
 type Sort = { key: SortKey; dir: 'asc' | 'desc' }
 
 const SIZE_UNITS: Record<string, number> = { KB: 1e3, MB: 1e6, GB: 1e9 }
@@ -24,15 +24,34 @@ const bytes = (size: string | null) => {
   const [n, unit] = size.split(' ')
   return Number(n) * (SIZE_UNITS[unit] ?? 1)
 }
-/** Installed version, else the last one installed, else (never installed) the newest on this machine. */
-const shownVersion = (p: Project) => p.installedVersion ?? p.lastInstalledVersion ?? newestLocal(p)
+
+const versionOf = (p: Project, n: number | null) => (n == null ? undefined : p.versions.find((v) => v.number === n))
+const installedOf = (p: Project) => versionOf(p, p.installedVersion)
+/** `latest`: the newest version on this machine. While split (out of sync) that's this machine's own newest. */
+const latestOf = (p: Project) => versionOf(p, newestLocal(p)) as Version
+/** A project linked to a server project has a server line, or versions waiting on the server. */
+const nameOnServer = (p: Project) => (p.serverVersion != null || p.serverOnly.length > 0 ? (p.serverName ?? p.name) : null)
+
+/**
+ * The one server status the list shows (Figma 3397:28512): only when the project is stuck until the person acts.
+ * Returns the tooltip, which names the case; null when there's nothing to show.
+ */
+function needsAttention(p: Project): string | null {
+  const name = nameOnServer(p)
+  if (!name) return null
+  if (p.serverLink === 'gone') return `${name} was deleted on the server. Versions on this machine are kept.`
+  if (p.serverLink === 'denied') return `You no longer have access to ${name} on the server. Versions on this machine are kept.`
+  if (p.split) return `Out of sync with ${name} on the server. Nothing is pulled until your versions move on top of the server’s.`
+  return null
+}
 
 const sortValue: Record<SortKey, (p: Project) => string | number> = {
   name: (p) => p.name.toLowerCase(),
-  version: shownVersion,
+  version: (p) => installedOf(p)?.description.toLowerCase() ?? '~',
   environment: (p) => (p.installedVersion ? 0 : 1),
   size: (p) => bytes(p.size),
-  remotes: (p) => p.remotes.join(',').toLowerCase(),
+  serverName: (p) => nameOnServer(p)?.toLowerCase() ?? '~',
+  status: (p) => (needsAttention(p) ? 0 : 1),
 }
 
 /** Figma `01a - Main Projects` 1774:2940. */
@@ -83,7 +102,7 @@ export default function ProjectsList() {
   const title = (
     <div className="flex flex-col gap-2">
       <h1 className="font-bold text-3xl text-foreground">Projects</h1>
-      <p className="text-base text-muted-foreground">Local projects on this machine</p>
+      <p className="text-base text-muted-foreground">Projects you’ve created or imported onto this machine</p>
     </div>
   )
 
@@ -118,12 +137,12 @@ export default function ProjectsList() {
       <Table>
         <TableHeader>
           <TableRow>
-            {head('name', 'Project name')}
-            {head('version', 'Version', 'w-[200px]')}
-            {head('environment', 'Environment', 'w-[196px]')}
-            {head('size', 'Size', 'w-[194px]')}
-            {head('remotes', 'Connected remotes', 'w-[280px]')}
-            <TableHead className="w-[74px]">Actions</TableHead>
+            {head('name', 'Project name', 'w-[220px]')}
+            {head('version', 'Installed version')}
+            {head('environment', 'Environment', 'w-[180px]')}
+            {head('size', 'Installed size', 'w-[130px]')}
+            {head('serverName', 'Name on the server', 'w-[240px]')}
+            {head('status', 'Server status', 'w-[204px]')}
           </TableRow>
         </TableHeader>
         <TableBody>
@@ -153,7 +172,7 @@ export default function ProjectsList() {
 
 /**
  * Figma `01b Main Projects empty` 2043:27084: not connected to a server (1774:15524) offers
- * Connect to server; connected (2314:9604) offers pulling instead.
+ * Connect to server; connected (2314:9604) offers importing instead.
  */
 function EmptyState() {
   const { serverConnected } = useStore()
@@ -165,7 +184,7 @@ function EmptyState() {
       </h2>
       <p className="max-w-xl text-muted-foreground-strong text-sm">
         {serverConnected
-          ? 'Create one locally, or pull an existing project from your server or a registry.'
+          ? 'Create one locally, or import one from your server or a registry.'
           : 'Create a project locally, or bring one in from your team’s server or a registry.'}
       </p>
       <div className="mt-2 flex flex-wrap justify-center gap-2">
@@ -176,10 +195,10 @@ function EmptyState() {
         {serverConnected ? (
           <>
             <Button variant="secondary" onClick={() => navigate('/server')}>
-              Pull from server
+              Import from server
             </Button>
-            <Button variant="secondary" onClick={() => notBuilt('Pull from registry')}>
-              Pull from registry
+            <Button variant="secondary" onClick={() => notBuilt('Import from registry')}>
+              Import from registry
             </Button>
           </>
         ) : (
@@ -233,11 +252,13 @@ function ProjectRow({ project: p, onUninstall }: { project: Project; onUninstall
   const navigate = useNavigate()
   const failed = failedInstall(jobs, p.id)
   const isInstalling = installing?.projectId === p.id
-  const installed = p.installedVersion != null
-  const installTarget = p.lastInstalledVersion ?? newestLocal(p)
+  const installed = installedOf(p)
+  const latest = latestOf(p)
+  const serverName = nameOnServer(p)
+  const attention = needsAttention(p)
 
-  // The whole row opens the project. Controls inside it (Install, remotes, the menu) keep their own
-  // action; the name link stays the keyboard path, so the row itself isn't a tab stop.
+  // The whole row opens the project. Controls inside it keep their own action; the name link stays the
+  // keyboard path, so the row itself isn't a tab stop.
   const openRow = (e: React.MouseEvent) => {
     const target = e.target as HTMLElement
     if (target.closest('a, button, [role="menuitem"], [role="menu"], [data-slot="badge"]')) return
@@ -245,6 +266,18 @@ function ProjectRow({ project: p, onUninstall }: { project: Project; onUninstall
     if (window.getSelection()?.toString()) return // let people copy text from a row
     navigate(`/projects/${p.id}`)
   }
+
+  const installButton = (label: string) => (
+    <Button
+      size="xs"
+      loading={isInstalling}
+      loadingText="Installing…"
+      disabled={installing != null && !isInstalling}
+      onClick={() => install(p.id, latest.number)}
+    >
+      {label}
+    </Button>
+  )
 
   return (
     <TableRow className="cursor-pointer" onClick={openRow}>
@@ -254,98 +287,74 @@ function ProjectRow({ project: p, onUninstall }: { project: Project; onUninstall
         </Link>
       </TableCell>
 
-      <TableCell className="h-10 py-2">
-        <span className="flex items-center gap-1.5">
-          {installed ? (
-            <span>v{p.installedVersion}</span>
-          ) : p.lastInstalledVersion == null ? (
-            <span className="text-muted-foreground">v{installTarget}</span>
-          ) : (
-            <>
-              <span className="text-muted-foreground">v{p.lastInstalledVersion}</span>
-              <Tooltip>
-                <TooltipTrigger
-                  render={<span tabIndex={0} className="rounded-sm text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring" />}
-                  aria-label="Last installed version"
-                >
-                  <History className="size-3.5" aria-hidden />
-                </TooltipTrigger>
-                <TooltipContent side="bottom">Last installed version. This project isn’t installed right now.</TooltipContent>
-              </Tooltip>
-            </>
-          )}
-          {p.serverOnly.length > 0 && (
-            <Badge
-              className="border-transparent bg-info text-info-foreground"
-              render={<button type="button" onClick={() => navigate(`/projects/${p.id}`)} />}
-            >
-              Update available
-            </Badge>
-          )}
-        </span>
+      {/* Installed version: its description and first tag (nebi#739 changes 4–5), or — when nothing is installed. */}
+      <TableCell className="h-10 max-w-0 py-2">
+        {installed ? (
+          <span className="flex min-w-0 items-center gap-2">
+            <span className="truncate" title={installed.description}>{installed.description || `Version ${installed.id}`}</span>
+            {installed.tags[0] && <Badge variant="secondary" className="shrink-0">{installed.tags[0]}</Badge>}
+          </span>
+        ) : (
+          <span className="text-muted-foreground">—</span>
+        )}
       </TableCell>
 
+      {/* nebi#739 Q4, option B: a newer version than the installed one makes the action Install latest. */}
       <TableCell className="h-10 py-2">
-        {installed ? (
+        {installed && installed.number < latest.number ? (
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <Button
+                  size="xs"
+                  loading={isInstalling}
+                  loadingText="Installing…"
+                  disabled={installing != null && !isInstalling}
+                  onClick={() => install(p.id, latest.number)}
+                />
+              }
+            >
+              Install latest
+            </TooltipTrigger>
+            <TooltipContent side="bottom">
+              Installs “{latest.description}”. Replaces “{installed.description}” on disk.
+            </TooltipContent>
+          </Tooltip>
+        ) : installed ? (
           <Button variant="secondary" size="xs" onClick={onUninstall}>
             Uninstall
           </Button>
         ) : (
           <span className="flex items-center gap-1.5">
-            <Button
-              size="xs"
-              loading={isInstalling}
-              loadingText="Installing…"
-              disabled={installing != null && !isInstalling}
-              onClick={() => install(p.id, installTarget)}
-            >
-              Install
-            </Button>
-            {/* Option B (3187:15154): the failure is a status badge after Install, which retries. The badge opens the job. */}
+            {/* Option B (3187:15154): the failure badge comes first and opens the job; Install after it retries. */}
             {failed && (
               <Badge variant="destructive" render={<Link to={`/jobs/${failed.id}`} />}>
                 <TriangleAlert />
                 Install failed
               </Badge>
             )}
+            {installButton('Install')}
           </span>
         )}
       </TableCell>
 
-      <TableCell className="h-10 py-2">{p.size ?? '—'}</TableCell>
+      <TableCell className="h-10 py-2">{p.size ?? <span className="text-muted-foreground">—</span>}</TableCell>
 
-      <TableCell className="h-10 py-1">
-        {p.remotes.length === 0 ? (
-          '—'
-        ) : (
-          <span className="flex flex-wrap gap-1">
-            {p.remotes.map((r) => (
-              <Button key={r} variant="ghost" size="xs" onClick={() => (r === 'team-nebi' ? navigate('/server') : notBuilt('Remote details'))}>
-                {r}
-              </Button>
-            ))}
-          </span>
+      {/* nebi#739 change 2 + Q2: the linked server project's name, even when it matches the local one. */}
+      <TableCell className="h-10 py-2">{serverName ?? <span className="text-muted-foreground">—</span>}</TableCell>
+
+      <TableCell className="h-10 py-2">
+        {attention && (
+          <Tooltip>
+            <TooltipTrigger
+              render={<span tabIndex={0} className="inline-flex items-center gap-2 rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-ring" />}
+            >
+              <span className="size-2 shrink-0 rounded-full border border-warning-foreground bg-warning" aria-hidden />
+              Needs attention
+            </TooltipTrigger>
+            <TooltipContent side="bottom">{attention}</TooltipContent>
+          </Tooltip>
         )}
-      </TableCell>
-
-      <TableCell className="h-10 py-1">
-        <DropdownMenu>
-          <DropdownMenuTrigger variant="ghost" className="size-7 px-0" aria-label={`Actions for ${p.name}`}>
-            <Ellipsis />
-          </DropdownMenuTrigger>
-          <DropdownMenuPortal>
-            <DropdownMenuContent align="end">
-              <DropdownMenuItem onClick={() => navigate(`/projects/${p.id}/new-version?from=${newestLocal(p)}`)}>
-                <Pencil />
-                Create new version
-              </DropdownMenuItem>
-              <DropdownMenuItem onClick={() => notBuilt('Delete project')}>
-                <Trash2 />
-                Delete project…
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenuPortal>
-        </DropdownMenu>
       </TableCell>
     </TableRow>
   )

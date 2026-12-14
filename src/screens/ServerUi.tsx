@@ -16,7 +16,7 @@ import { notBuilt, useStore } from '@/state/store'
 
 /**
  * Figma `02d - Pure view-mode (Server UI)` 2392:6914: the administrative server UI. Projects are
- * read-only here: share or delete, never pull or install (2026-09-15). The frame's Registries
+ * read-only here: share or delete, never import or install (2026-09-15). The frame's Registries
  * and Jobs tabs are left out, per its own annotation 2397:6848 and the 2026-09-15 decision.
  */
 export default function ServerUi() {
@@ -30,13 +30,14 @@ export default function ServerUi() {
         <div className="flex flex-col gap-2">
           <h1 className="font-bold text-3xl text-foreground">Server projects</h1>
           <p className="text-base text-muted-foreground">
-            This is a server-only interface. Projects can be managed and shared here, but not pulled or installed.
+            This is a server-only interface: projects can be managed and shared here, but not imported or installed.
           </p>
         </div>
 
         <ServerProjectsTable
           projects={serverProjects}
           actionsWidth="w-[112px]"
+          showRole={false}
           actions={(p) => (
             <ButtonGroup aria-label={`Actions for ${p.name}`}>
               <Button variant="outline" onClick={() => setSharing(p)}>

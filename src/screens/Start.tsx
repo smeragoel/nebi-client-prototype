@@ -7,7 +7,7 @@ const FIGMA_FILE = `https://www.figma.com/design/${figmaMap.fileKey}/Nebi-UI`
 // Index of screens this prototype will cover. Add a `path` once a screen is built.
 const screens: { name: keyof typeof figmaMap.screens; label: string; path?: string }[] = [
   { name: 'ProjectsList', label: 'Projects list', path: '/?scenario=default' },
-  { name: 'RemotesWrap', label: 'Projects list: several remotes wrap in the cell', path: '/?scenario=default' },
+  { name: 'NeedsAttention', label: 'Projects list: Project_1 needs attention (out of sync)', path: '/?scenario=conflict' },
   { name: 'EmptyNotConnected', label: 'Projects list: empty, not connected to a server', path: '/?scenario=empty-not-connected' },
   { name: 'EmptyConnected', label: 'Projects list: empty, connected to a server', path: '/?scenario=empty-connected' },
   { name: 'NewProjectMenu', label: 'New project split button', path: '/' },
@@ -28,18 +28,40 @@ const screens: { name: keyof typeof figmaMap.screens; label: string; path?: stri
   { name: 'UninstallConfirm', label: 'Uninstall confirmation', path: '/projects/project-1?v=7' },
   { name: 'VersionRowRedesign', label: 'Version row layout pass (2026-09-25 proposal, not used)' },
   { name: 'PublishAfterSave', label: 'Publish: after save, per-registry results' },
-  { name: 'ServerConnected', label: 'Server (connected), row menu: Pull project, Manage access', path: '/server?state=connected' },
-  { name: 'PullAndInstall', label: 'Pull and install: local name', path: '/server?dialog=pull-install&project=ml-baseline' },
-  { name: 'PullToast', label: 'Pull and install job toast (pull ml-baseline to see it run)', path: '/server' },
-  { name: 'ManageConnection', label: 'Manage connection', path: '/server?dialog=manage' },
-  { name: 'DisconnectConfirm', label: 'Disconnect confirmation (Manage connection → Disconnect)', path: '/server?dialog=manage' },
+  { name: 'ServerConnected', label: 'Server (connected): Open project, Import and install, row menu', path: '/server?state=connected' },
+  { name: 'OpenProjectCopies', label: 'Open project with two copies (import another copy of Project_1 first)', path: '/server?dialog=copy&project=project-1' },
+  { name: 'ImportAndInstall', label: 'Import and install: project name', path: '/server?dialog=import-install&project=ml-baseline' },
+  { name: 'ImportNameTaken', label: 'Import: name taken (type “sandbox”)', path: '/server?dialog=import-install&project=ml-baseline' },
+  { name: 'ImportOnly', label: 'Import (without installing)', path: '/server?dialog=import&project=ml-baseline' },
+  { name: 'ImportAnotherCopy', label: 'Import another copy', path: '/server?dialog=copy&project=project-1' },
+  { name: 'ImportToasts', label: 'Import toasts (import ml-baseline to see them run)', path: '/server' },
+  { name: 'DisconnectConfirm', label: 'Disconnect confirmation', path: '/server?dialog=disconnect' },
   { name: 'ServerDisconnected', label: 'Server (disconnected)', path: '/server?state=disconnected' },
-  { name: 'ConnectServer', label: 'Connect server', path: '/server?state=disconnected&dialog=connect' },
+  { name: 'ConnectServer', label: 'Connect server (try localhost:8460, nebi.down.example, notnebi.example)', path: '/server?state=disconnected&dialog=connect' },
+  { name: 'SignInWaiting', label: 'Sign in: waiting for the browser (Open sign-in page confirms)', path: '/server?state=disconnected&dialog=signin' },
+  { name: 'SignedIn', label: 'Signed in (connected)', path: '/server?state=connected' },
+  { name: 'SignInRefused', label: 'Sign-in refused', path: '/server?state=disconnected&dialog=signin-refused' },
+  { name: 'SignInCodeExpired', label: 'Sign-in code expired', path: '/server?state=disconnected&dialog=signin-expired' },
+  { name: 'ConnectUnreachable', label: 'Connect: server can’t be reached (type nebi.down.example)', path: '/server?state=disconnected&dialog=connect' },
+  { name: 'SignInExpired', label: 'Server: sign-in expired', path: '/server?state=expired' },
+  { name: 'NoSignIn', label: 'Server with no sign-in', path: '/server?state=no-sign-in' },
+  { name: 'UnlinkFromServer', label: 'Project page: Unlink from server', path: '/projects/project-1' },
+  { name: 'UnlinkConfirm', label: 'Unlink from server: confirm (Unlink from server on Project_1)', path: '/projects/project-1' },
+  { name: 'FirstPush', label: 'First push (Push to server on sandbox)', path: '/projects/sandbox' },
+  { name: 'FirstPushNameTaken', label: 'First push: name taken (sandbox is taken on the server)', path: '/projects/sandbox' },
   { name: 'ShareDialog', label: 'Share (client: Manage access)', path: '/server?dialog=share&project=ml-baseline' },
   { name: 'ShareRoleMenu', label: 'Share: role menu', path: '/server?dialog=share&project=ml-baseline' },
   { name: 'ShareAdding', label: 'Share: adding people (type “jo”)', path: '/server?dialog=share&project=ml-baseline' },
   { name: 'ShareToasts', label: 'Share toasts with Undo', path: '/server?dialog=share&project=ml-baseline' },
   { name: 'ServerUi', label: 'Server UI (administrative, share only)', path: '/server-ui' },
+  { name: 'SyncDiverged', label: 'Sync example: versions split, 2 on the server and 2 of yours (churn_model)', path: '/projects/churn-model' },
+  { name: 'SyncDivergedMany', label: 'Sync example: versions split, 5 on the server (“+ 2 more” in the dialog) (pricing_model)', path: '/projects/pricing-model' },
+  { name: 'SyncTagMoved', label: 'Sync example: tag “prod” also moved on the server (forecasting, Push to server)', path: '/projects/forecasting' },
+  { name: 'SyncNewOnServer', label: 'Sync example: a new version on the server, pulled when you open it (Project_1_copy)', path: '/projects/project-pulled-from-server' },
+  { name: 'ConflictSplit', label: 'Versions split: banner, second line, Choose (version conflicts, 2A)', path: '/projects/project-1?scenario=conflict' },
+  { name: 'ConflictDialog', label: 'Push stopped: Keep mine / Use the server’s (Push to server on the selected version)', path: '/projects/project-1?scenario=conflict' },
+  { name: 'TagConflict', label: 'Tag in use on the server (Push to server)', path: '/projects/project-1?scenario=tag-conflict' },
+  { name: 'DeleteVersion', label: 'Delete, or Uninstall and delete (⋯ on the newest version)', path: '/projects/project-1' },
   { name: 'Jobs', label: 'Jobs list', path: '/jobs' },
   { name: 'JobsProjectFilter', label: 'Jobs: Project filter with search', path: '/jobs' },
   { name: 'JobsRowMenu', label: 'Jobs: row menu (View project, Cancel job on a running job)', path: '/jobs' },
@@ -52,7 +74,7 @@ export default function Start() {
     <main className="mx-auto w-full max-w-3xl px-4 py-12">
       <h1 className="text-3xl font-semibold text-foreground">Nebi client prototype</h1>
       <p className="mt-2 text-sm text-muted-foreground">
-        Every screen in scope, what's built, and its Figma frame. Designs as of 2026-09-29. Reloading a page resets the sample data.
+        Every screen in scope, what's built, and its Figma frame. Reloading a page resets the sample data.
       </p>
       <ul className="mt-8 divide-y divide-border rounded-md border border-border">
         {screens.map((s) => (
