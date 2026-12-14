@@ -15,7 +15,7 @@ import type { Project, Version } from '@/data/sample'
 import { newestLocal } from '@/components/details/sync'
 import { notBuilt, type Scenario, useStore } from '@/state/store'
 
-type SortKey = 'name' | 'version' | 'environment' | 'size' | 'serverName' | 'status'
+type SortKey = 'name' | 'version' | 'environment' | 'size' | 'serverProject' | 'status'
 type Sort = { key: SortKey; dir: 'asc' | 'desc' }
 
 const SIZE_UNITS: Record<string, number> = { KB: 1e3, MB: 1e6, GB: 1e9 }
@@ -29,15 +29,15 @@ const versionOf = (p: Project, n: number | null) => (n == null ? undefined : p.v
 const installedOf = (p: Project) => versionOf(p, p.installedVersion)
 /** `latest`: the newest version on this machine. While split (out of sync) that's this machine's own newest. */
 const latestOf = (p: Project) => versionOf(p, newestLocal(p)) as Version
-/** A project linked to a server project has a server line, or versions waiting on the server. */
-const nameOnServer = (p: Project) => (p.serverVersion != null || p.serverOnly.length > 0 ? (p.serverName ?? p.name) : null)
+/** The linked server project, by its name on the server: a linked project has a server line, or versions waiting on the server. */
+const serverProjectOf = (p: Project) => (p.serverVersion != null || p.serverOnly.length > 0 ? (p.serverName ?? p.name) : null)
 
 /**
  * The one server status the list shows (Figma 3397:28512): only when the project is stuck until the person acts.
  * Returns the tooltip, which names the case; null when there's nothing to show.
  */
 function needsAttention(p: Project): string | null {
-  const name = nameOnServer(p)
+  const name = serverProjectOf(p)
   if (!name) return null
   if (p.serverLink === 'gone') return `${name} was deleted on the server. Versions on this machine are kept.`
   if (p.serverLink === 'denied') return `You no longer have access to ${name} on the server. Versions on this machine are kept.`
@@ -50,7 +50,7 @@ const sortValue: Record<SortKey, (p: Project) => string | number> = {
   version: (p) => installedOf(p)?.description.toLowerCase() ?? '~',
   environment: (p) => (p.installedVersion ? 0 : 1),
   size: (p) => bytes(p.size),
-  serverName: (p) => nameOnServer(p)?.toLowerCase() ?? '~',
+  serverProject: (p) => serverProjectOf(p)?.toLowerCase() ?? '~',
   status: (p) => (needsAttention(p) ? 0 : 1),
 }
 
@@ -141,7 +141,7 @@ export default function ProjectsList() {
             {head('version', 'Installed version')}
             {head('environment', 'Environment', 'w-[180px]')}
             {head('size', 'Installed size', 'w-[130px]')}
-            {head('serverName', 'Name on the server', 'w-[240px]')}
+            {head('serverProject', 'Server project', 'w-[240px]')}
             {head('status', 'Server status', 'w-[204px]')}
           </TableRow>
         </TableHeader>
@@ -254,7 +254,7 @@ function ProjectRow({ project: p, onUninstall }: { project: Project; onUninstall
   const isInstalling = installing?.projectId === p.id
   const installed = installedOf(p)
   const latest = latestOf(p)
-  const serverName = nameOnServer(p)
+  const serverProject = serverProjectOf(p)
   const attention = needsAttention(p)
 
   // The whole row opens the project. Controls inside it keep their own action; the name link stays the
@@ -340,8 +340,8 @@ function ProjectRow({ project: p, onUninstall }: { project: Project; onUninstall
 
       <TableCell className="h-10 py-2">{p.size ?? <span className="text-muted-foreground">—</span>}</TableCell>
 
-      {/* nebi#739 change 2 + Q2: the linked server project's name, even when it matches the local one. */}
-      <TableCell className="h-10 py-2">{serverName ?? <span className="text-muted-foreground">—</span>}</TableCell>
+      {/* nebi#739 change 2 + Q2: Server project column: the linked server project, by its name on the server, even when it matches the local name. */}
+      <TableCell className="h-10 py-2">{serverProject ?? <span className="text-muted-foreground">—</span>}</TableCell>
 
       <TableCell className="h-10 py-2">
         {attention && (
