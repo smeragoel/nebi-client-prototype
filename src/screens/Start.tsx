@@ -42,6 +42,8 @@ const screens: { name: keyof typeof figmaMap.screens; label: string; path?: stri
   { name: 'SignedIn', label: 'Signed in (connected)', path: '/server?state=connected' },
   { name: 'SignInRefused', label: 'Sign-in refused', path: '/server?state=disconnected&dialog=signin-refused' },
   { name: 'SignInCodeExpired', label: 'Sign-in code expired', path: '/server?state=disconnected&dialog=signin-expired' },
+  { name: 'SignInToken', label: 'Sign in with an API token (a token with “bad” in it is refused)', path: '/server?state=disconnected&dialog=signin-token' },
+  { name: 'SignInTokenRefused', label: 'Sign in with an API token: not accepted', path: '/server?state=disconnected&dialog=signin-token-refused' },
   { name: 'ConnectUnreachable', label: 'Connect: server can’t be reached (type nebi.down.example)', path: '/server?state=disconnected&dialog=connect' },
   { name: 'SignInExpired', label: 'Server: sign-in expired', path: '/server?state=expired' },
   { name: 'NoSignIn', label: 'Server with no sign-in', path: '/server?state=no-sign-in' },

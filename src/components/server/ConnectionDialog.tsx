@@ -1,3 +1,4 @@
+import { Eye, EyeOff } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { FormField } from '@/components/form/fields'
 import { Button } from '@/components/ui/button'
@@ -7,8 +8,11 @@ import { Spinner } from '@/components/ui/spinner'
 import { DEFAULT_CONNECTION, NO_SIGN_IN_CONNECTION } from '@/data/server'
 import { useStore } from '@/state/store'
 
-/** Where the connect dialog is. `url`: typing the address. `signin`: waiting for the browser. */
-export type ConnectStep = 'url' | 'signin' | 'refused' | 'expired'
+/**
+ * Where the connect dialog is. `url`: typing the address. `signin`: waiting for the browser.
+ * `token`: pasting an API token instead. `token-refused`: the server didn't accept the token.
+ */
+export type ConnectStep = 'url' | 'signin' | 'refused' | 'expired' | 'token' | 'token-refused'
 
 const PROBE_MS = 900
 /** How long the identity provider's code lasts in the prototype. */
@@ -19,11 +23,13 @@ const CODES = ['WDJB-MJHT', 'QKRT-4LXP', 'HNVC-7ZMA']
  * Figma `02b - Connect server (dialog)` 2099:4743 and `02e Connect and sign in` 3399:26572.
  * No Authentication toggle: the server says whether it needs a sign-in (nebi#739 change 6). A server
  * with sign-in off connects at once; any other opens the browser sign-in, which shows a code to confirm
- * there (the device sign-in from nebi#599). A token stays in the CLI (Q5, option A).
+ * there (the device sign-in from nebi#599). "Sign in with an API token instead" swaps to a token field,
+ * like `nebi login --token` (Q5, changed in the 14 Dec review: the UI matches the CLI).
  *
  * The prototype has no browser to wait for, so **Open sign-in page** stands in for confirming the code.
  * Hosts for the other answers: `localhost…` has no sign-in, a host with `down` can't be reached, a host
- * with `notnebi` isn't a Nebi server.
+ * with `notnebi` isn't a Nebi server. A token with `bad` or `expired` in it, or shorter than 12
+ * characters, isn't accepted.
  */
 export function ConnectDialog({
   open,
@@ -109,6 +115,19 @@ export function ConnectDialog({
             code={CODES[attempt % CODES.length]}
             onOpenPage={() => window.setTimeout(signedIn, 1200)}
             onExpired={() => setStep('expired')}
+            onUseToken={() => setStep('token')}
+          />
+        )}
+
+        {(step === 'token' || step === 'token-refused') && (
+          <TokenSignIn
+            host={host}
+            initialRefused={step === 'token-refused'}
+            onSignedIn={signedIn}
+            onUseBrowser={() => {
+              setAttempt((n) => n + 1)
+              setStep('signin')
+            }}
           />
         )}
 
@@ -146,11 +165,13 @@ function WaitingForBrowser({
   code,
   onOpenPage,
   onExpired,
+  onUseToken,
 }: {
   host: string
   code: string
   onOpenPage: () => void
   onExpired: () => void
+  onUseToken: () => void
 }) {
   const [left, setLeft] = useState(CODE_SECONDS)
   const [opening, setOpening] = useState(false)
@@ -180,6 +201,7 @@ function WaitingForBrowser({
         <Spinner className="size-4" aria-hidden />
         Waiting for confirmation. The code expires in {mmss}.
       </p>
+      <SwitchLink onClick={onUseToken}>Sign in with an API token instead</SwitchLink>
       <DialogFooter>
         <DialogClose render={<Button variant="secondary" />}>Cancel</DialogClose>
         <Button
@@ -195,6 +217,98 @@ function WaitingForBrowser({
         </Button>
       </DialogFooter>
     </div>
+  )
+}
+
+/** The quiet link that swaps between the browser sign-in and a token (Figma link text: foreground/primary). */
+function SwitchLink({ onClick, children }: { onClick: () => void; children: React.ReactNode }) {
+  return (
+    <Button variant="link" size="sm" className="h-auto justify-self-start p-0 text-primary" onClick={onClick}>
+      {children}
+    </Button>
+  )
+}
+
+const TOKEN_REFUSED = 'This token isn’t valid or has expired. Paste a new one.'
+const SAMPLE_BAD_TOKEN = 'eyJhbGciOiJSUzI1NiJ9.expired.token'
+
+/**
+ * Figma `02e - Sign in with an API token` 3475:27790 and `… not accepted` 3475:27903. Same result as the
+ * browser sign-in; the token is masked, with show/hide. A refused token stays in the field and nothing is saved.
+ */
+function TokenSignIn({
+  host,
+  initialRefused,
+  onSignedIn,
+  onUseBrowser,
+}: {
+  host: string
+  initialRefused: boolean
+  onSignedIn: () => void
+  onUseBrowser: () => void
+}) {
+  const [token, setToken] = useState(initialRefused ? SAMPLE_BAD_TOKEN : '')
+  const [shown, setShown] = useState(false)
+  const [error, setError] = useState<string | null>(initialRefused ? TOKEN_REFUSED : null)
+  const [busy, setBusy] = useState(false)
+
+  const submit = (e: React.FormEvent) => {
+    e.preventDefault()
+    const t = token.trim()
+    if (!t) return
+    setBusy(true)
+    window.setTimeout(() => {
+      setBusy(false)
+      if (t.length < 12 || /bad|expired/i.test(t)) return setError(TOKEN_REFUSED)
+      onSignedIn()
+    }, PROBE_MS)
+  }
+
+  return (
+    <form onSubmit={submit} className="grid gap-4" noValidate>
+      <DialogHeader>
+        <DialogTitle>Sign in to {host}</DialogTitle>
+        <DialogDescription>Paste an API token for this server.</DialogDescription>
+      </DialogHeader>
+      <FormField label="API token" description="From your organization’s sign-in provider. Tokens expire quickly." error={error}>
+        <div className="relative">
+          <Input
+            type={shown ? 'text' : 'password'}
+            value={token}
+            onChange={(e) => {
+              setToken(e.target.value)
+              setError(null)
+            }}
+            placeholder="Paste your token"
+            autoFocus
+            autoComplete="off"
+            spellCheck={false}
+            aria-invalid={!!error}
+            className="pr-10"
+          />
+          {/* While refused, the NDS Input shows its own warning icon in this spot (as in Figma 3475:27903). */}
+          {!error && (
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              className="absolute top-1/2 right-1 -translate-y-1/2"
+              aria-label={shown ? 'Hide token' : 'Show token'}
+              aria-pressed={shown}
+              onClick={() => setShown((v) => !v)}
+            >
+              {shown ? <EyeOff aria-hidden /> : <Eye aria-hidden />}
+            </Button>
+          )}
+        </div>
+      </FormField>
+      <SwitchLink onClick={onUseBrowser}>Sign in with the browser instead</SwitchLink>
+      <DialogFooter>
+        <DialogClose render={<Button variant="secondary" />}>Cancel</DialogClose>
+        <Button render={<button type="submit" />} disabled={!token.trim()} loading={busy} loadingText="Signing in…">
+          Sign in
+        </Button>
+      </DialogFooter>
+    </form>
   )
 }
 

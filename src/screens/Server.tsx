@@ -42,9 +42,14 @@ export default function Server() {
     if (state === 'no-sign-in') connect(NO_SIGN_IN_CONNECTION)
     const project = serverProjects.find((p) => p.id === (params.get('project') ?? 'ml-baseline'))
     if (dialog === 'connect') setOpen({ kind: 'connect' })
-    if (dialog === 'signin' || dialog === 'signin-refused' || dialog === 'signin-expired') {
-      setOpen({ kind: 'connect', step: dialog === 'signin' ? 'signin' : dialog === 'signin-refused' ? 'refused' : 'expired' })
+    const steps: Record<string, ConnectStep> = {
+      signin: 'signin',
+      'signin-refused': 'refused',
+      'signin-expired': 'expired',
+      'signin-token': 'token',
+      'signin-token-refused': 'token-refused',
     }
+    if (dialog && steps[dialog]) setOpen({ kind: 'connect', step: steps[dialog] })
     if (dialog === 'disconnect') setOpen({ kind: 'disconnect' })
     if (project && (dialog === 'import' || dialog === 'import-install' || dialog === 'copy')) setOpen({ kind: 'import', project, how: dialog })
     if (project && dialog === 'share') setOpen({ kind: 'share', project })
