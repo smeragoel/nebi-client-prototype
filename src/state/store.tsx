@@ -1,10 +1,10 @@
 import { createContext, type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { unpushed } from '@/components/details/sync'
+import { AUTO_TAG, unpushed } from '@/components/details/sync'
 import { toast } from '@/components/ui/toast'
 import { installLines, isActive, type Job, JOB_TYPE_LABEL, type JobType, lockLines, restoreLines, sampleJobs, SANDBOX_INSTALL_ERROR, sandboxDownloadLines, sandboxErrorLines } from '@/data/jobs'
 import { VersionRef } from '@/components/details/VersionRef'
-import { conflictProject1, INITIAL_PROJECTS, ME, newVersionId, type Project, project1History, type Publication, publicationRef, resolve, tagConflictProject1, type Version } from '@/data/sample'
+import { conflictProject1, INITIAL_PROJECTS, ME, newVersionId, type Project, project1History, type Publication, publicationRef, resolve, tagConflictProject1, tagsDifferManyProject1, tagsDifferProject1, tagsNotPushedProject1, type Version } from '@/data/sample'
 import { type Connection, DEFAULT_CONNECTION, INITIAL_SERVER_PROJECTS, type Principal, type Role, SAM, type ServerProject } from '@/data/server'
 import type { ProjectDraft } from '@/lib/toml'
 
@@ -20,7 +20,7 @@ export type NewProjectDraft = ProjectDraft & Pick<Version, 'tags' | 'description
 export type VersionDraft = Pick<Version, 'channels' | 'platforms' | 'requested' | 'tags' | 'description'> & { base: number }
 
 /** Sample-data setups reachable from /screens, for states the default data can't show. */
-export type Scenario = 'default' | 'empty-not-connected' | 'empty-connected' | 'conflict' | 'tag-conflict'
+export type Scenario = 'default' | 'empty-not-connected' | 'empty-connected' | 'conflict' | 'tag-conflict' | 'tags-not-pushed' | 'tags-differ' | 'tags-differ-many'
 
 type Store = {
   projects: Project[]
@@ -78,6 +78,17 @@ type Store = {
   resolveSplit: (projectId: string, choice: 'keep' | 'server', opts: { push: boolean; upTo?: number }) => void
   /** Deletes an unpushed head version; an installed one is uninstalled first (nebi#731 Delete). */
   deleteVersion: (projectId: string, version: number) => void
+  /**
+   * Replaces one version's tags on this machine (Tag 1 3486:31123). A tag taken from another version moves here. No new
+   * version is made; the server only changes on the next push.
+   */
+  setTags: (projectId: string, version: number, tags: string[]) => void
+  /**
+   * Settles tags that differ from the server (Tag 4–6). `keep` with `push`: this machine's tags replace the server's
+   * (force push). `keep` without: they stay here and the next push asks again. `server`: the server's tags replace
+   * this machine's changes (the manual pull).
+   */
+  resolveTags: (projectId: string, choice: 'keep' | 'server', opts: { push: boolean; upTo?: number }) => void
 
   /** Background jobs on this machine, newest first (05 Jobs). */
   jobs: Job[]
@@ -297,9 +308,14 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         const one = sent.length === 1 ? p?.versions.find((x) => x.number === sent[0]) : undefined
         pushingRef.current = null
         setPushing(null)
-        // A pushed tag takes over the server's tag (nebi#731 Tags), so the warning about it is settled.
-        update(projectId, () => ({ serverVersion: target, serverTagMove: undefined }))
+        // A push carries this machine's tags, so they're where the server has them now (nebi#731 Tags).
+        update(projectId, () => ({ serverVersion: Math.max(target, p?.serverVersion ?? target), serverTags: undefined, tagsDiffer: false, tagsKept: false }))
         addJob('push', projectId, ['Pushing versions to the server', 'Push finished'], { seconds: 1 })
+        if (sent.length === 0) {
+          // Only tags changed (Tag 2): the push carries them and no version.
+          toast.add({ title: 'Tags pushed', description: 'This machine and the server are in sync.', type: 'success' })
+          return
+        }
         toast.add({
           title: one ? 'Version pushed' : `${sent.length} versions pushed`,
           description: (
@@ -473,6 +489,12 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         ? withP1(conflictProject1)
         : scenario === 'tag-conflict'
           ? withP1(tagConflictProject1)
+          : scenario === 'tags-not-pushed'
+            ? withP1(tagsNotPushedProject1)
+            : scenario === 'tags-differ'
+              ? withP1(tagsDifferProject1)
+              : scenario === 'tags-differ-many'
+                ? withP1(tagsDifferManyProject1)
           : scenario === 'default'
             ? INITIAL_PROJECTS
             : []
@@ -608,7 +630,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         serverOnly: [],
         split: false,
         serverLink: undefined,
-        serverTagMove: undefined,
+        serverTags: undefined,
+        tagsDiffer: false,
+        tagsKept: false,
         remotes: [],
       }))
     },
@@ -739,15 +763,73 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
   const dismissInstallDone = useCallback(() => setInstallDone(null), [])
 
+  const setTags = useCallback(
+    (projectId: string, version: number, tags: string[]) => {
+      const p = find(projectId)
+      const v = p?.versions.find((x) => x.number === version)
+      if (!p || !v) return
+      const keepAuto = v.tags.includes(AUTO_TAG) ? [AUTO_TAG] : []
+      const next = [...keepAuto, ...tags.filter((t) => t !== AUTO_TAG)]
+      const touched = new Set([...v.tags, ...next].filter((t) => t !== AUTO_TAG && v.tags.includes(t) !== next.includes(t)))
+      if (touched.size === 0) return
+      const versions = p.versions.map((x) =>
+        x.number === version ? { ...x, tags: next } : { ...x, tags: x.tags.filter((t) => !next.includes(t) || t === AUTO_TAG) },
+      )
+      // Remember where the server has each changed tag; a tag that's back where the server has it is in sync again.
+      const serverTags = { ...(p.serverTags ?? {}) }
+      if (p.serverVersion != null) {
+        for (const t of touched) {
+          if (!(t in serverTags)) {
+            const before = p.versions.find((x) => x.tags.includes(t))
+            serverTags[t] = before && before.number <= p.serverVersion ? before.number : null
+          }
+          const now = versions.find((x) => x.tags.includes(t))?.number ?? null
+          if (serverTags[t] === now) delete serverTags[t]
+        }
+      }
+      const changed = Object.keys(serverTags).length > 0
+      // No toast: the Edit tags menu applies each click and the header's tags change in place (Tag 1c).
+      update(projectId, () => ({ versions, serverTags: changed ? serverTags : undefined, tagsDiffer: changed && p.tagsDiffer }))
+    },
+    [update],
+  )
+
+  const resolveTags = useCallback(
+    (projectId: string, choice: 'keep' | 'server', opts: { push: boolean; upTo?: number }) => {
+      const p = find(projectId)
+      if (!p?.serverTags) return
+      if (choice === 'keep') {
+        if (opts.push) {
+          update(projectId, () => ({ tagsDiffer: false, tagsKept: false }))
+          push(projectId, opts.upTo)
+        } else {
+          update(projectId, () => ({ tagsKept: true }))
+          toast.add({ title: 'Your tags stay on this machine', description: 'Your next push asks again.' })
+        }
+        return
+      }
+      const server = p.serverTags
+      const versions = p.versions.map((v) => ({
+        ...v,
+        tags: [...v.tags.filter((t) => !(t in server)), ...Object.keys(server).filter((t) => server[t] === v.number)],
+      }))
+      const n = Object.keys(server).length
+      update(projectId, () => ({ versions, serverTags: undefined, tagsDiffer: false, tagsKept: false }))
+      addJob('pull', projectId, ['Pulling tags from the server', 'Pull finished'], { seconds: 1 })
+      toast.add({ title: n === 1 ? 'Tag updated from the server' : `${n} tags updated from the server`, description: 'Versions didn’t change.', type: 'success' })
+    },
+    [update, push, addJob],
+  )
+
   const value = useMemo(
     () => ({
       projects, installing, installDone, dismissInstallDone, pushing, install, uninstall, push, pull, create, createVersion, publish, justCreated, serverConnected, loadScenario,
       connection, connect, disconnect, serverProjects, syncedAt, syncing, refreshServer, importing, importFromServer, firstPush, unlink, setAccess,
-      jobs, cancelJob, resolveSplit, deleteVersion,
+      jobs, cancelJob, resolveSplit, deleteVersion, setTags, resolveTags,
     }),
     [projects, installing, installDone, dismissInstallDone, pushing, install, uninstall, push, pull, create, createVersion, publish, justCreated, serverConnected, loadScenario,
       connection, connect, disconnect, serverProjects, syncedAt, syncing, refreshServer, importing, importFromServer, firstPush, unlink, setAccess,
-      jobs, cancelJob, resolveSplit, deleteVersion],
+      jobs, cancelJob, resolveSplit, deleteVersion, setTags, resolveTags],
   )
   return <StoreContext.Provider value={value}>{children}</StoreContext.Provider>
 }

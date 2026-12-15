@@ -12,7 +12,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { failedInstall } from '@/data/jobs'
 import type { Project, Version } from '@/data/sample'
-import { newestLocal } from '@/components/details/sync'
+import { newestLocal, showTagsBanner } from '@/components/details/sync'
 import { notBuilt, type Scenario, useStore } from '@/state/store'
 
 type SortKey = 'name' | 'version' | 'environment' | 'size' | 'serverProject' | 'status'
@@ -42,6 +42,7 @@ function needsAttention(p: Project): string | null {
   if (p.serverLink === 'gone') return `${name} was deleted on the server. Versions on this machine are kept.`
   if (p.serverLink === 'denied') return `You no longer have access to ${name} on the server. Versions on this machine are kept.`
   if (p.split) return `Out of sync with ${name} on the server. Nothing is pulled until your versions move on top of the server’s.`
+  if (showTagsBanner(p)) return `Tags differ from ${name} on the server. Open the project to choose which to keep.`
   return null
 }
 

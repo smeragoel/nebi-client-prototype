@@ -21,9 +21,11 @@ import { toast } from '@/components/ui/toast'
 import { notBuilt, useStore } from '@/state/store'
 import { FirstPushDialog } from '@/components/server/FirstPushDialog'
 import { PublishDialog } from './PublishDialog'
-import { DeleteVersionDialog, TagMoveDialog } from './SyncDialogs'
+import { EditTags } from './EditTags'
+import { DeleteVersionDialog } from './SyncDialogs'
+import { TagBadge } from './TagBadge'
 import { VersionRef, VersionTitle } from './VersionRef'
-import { isUnpushed, unpushed, versionState } from './sync'
+import { changedTags, isUnpushed, unpushed, versionState } from './sync'
 
 /**
  * Right panel of project details. Header (chunk 2, Figma 2898:9525): the description is the title, with the tags,
@@ -36,12 +38,15 @@ export function VersionPanel({
   version: v,
   serverOnly,
   onConflict,
+  onTagsDiffer,
 }: {
   project: Project
   version: Version
   serverOnly: boolean
   /** A push this machine can't make yet: opens the decision dialog for that version. */
   onConflict: (upTo: number) => void
+  /** A push refused because tags also changed on the server: opens the tags dialog (Tag 5 3488:30024). */
+  onTagsDiffer: (upTo: number) => void
 }) {
   const navigate = useNavigate()
   const [publishOpen, setPublishOpen] = useState(false)
@@ -56,10 +61,10 @@ export function VersionPanel({
               <VersionTitle version={v} />
             </h2>
             {v.tags.map((t) => (
-              <Badge key={t} variant="outline">
-                {t}
-              </Badge>
+              <TagBadge key={t} project={project} version={v} tag={t} serverOnly={serverOnly} />
             ))}
+            {/* Right after the tags it edits; Published and Installed follow (Smera, 2026-12-15). */}
+            {!serverOnly && <EditTags project={project} version={v} />}
             {v.publications.length > 0 && (
               <Badge variant="secondary">
                 <PackageCheck />
@@ -88,7 +93,7 @@ export function VersionPanel({
               Create new version
             </Button>
           )}
-          <PushAction project={project} version={v} serverOnly={serverOnly} onConflict={onConflict} />
+          <PushAction project={project} version={v} serverOnly={serverOnly} onConflict={onConflict} onTagsDiffer={onTagsDiffer} />
           {!serverOnly && (
             <Button variant="secondary" size="sm" onClick={() => setPublishOpen(true)} data-tour="publish">
               <Upload />
@@ -199,14 +204,15 @@ function PushAction({
   version: v,
   serverOnly,
   onConflict,
+  onTagsDiffer,
 }: {
   project: Project
   version: Version
   serverOnly: boolean
   onConflict: (upTo: number) => void
+  onTagsDiffer: (upTo: number) => void
 }) {
   const { push, pushing, connection } = useStore()
-  const [tagOpen, setTagOpen] = useState(false)
   const [firstOpen, setFirstOpen] = useState(false)
   // A project with no server link: its first push creates the server project (04f 3401:27608).
   if (!serverOnly && project.serverVersion == null && connection && !connection.expired) {
@@ -220,16 +226,20 @@ function PushAction({
       </>
     )
   }
-  if (serverOnly || project.serverVersion == null || !isUnpushed(project, v)) return null
+  if (serverOnly || project.serverVersion == null) return null
+  // A version that's on the server shows Push to server only while tags changed here wait to be pushed (Tag 2).
+  // Assumption to confirm with Tyler: nebi#739 has no push for tags alone yet.
+  const tagsOnly = !isUnpushed(project, v)
+  if (tagsOnly && changedTags(project).length === 0) return null
+  const upTo = tagsOnly ? project.serverVersion : v.number
   const sends = unpushed(project).filter((x) => x.number <= v.number)
-  const tagMoves = project.serverTagMove != null && sends.some((x) => x.tags.includes(project.serverTagMove?.tag ?? ''))
-  const go = () => (project.split ? onConflict(v.number) : tagMoves ? setTagOpen(true) : push(project.id, v.number))
+  const go = () => (project.split ? onConflict(upTo) : project.tagsDiffer ? onTagsDiffer(upTo) : push(project.id, upTo))
   const props = {
     variant: 'secondary',
     size: 'sm',
-    loading: pushing?.projectId === project.id && pushing.upTo === v.number,
+    loading: pushing?.projectId === project.id && pushing.upTo === upTo,
     loadingText: 'Pushing…',
-    disabled: pushing != null && pushing.upTo !== v.number,
+    disabled: pushing != null && pushing.upTo !== upTo,
     onClick: go,
     'data-tour': 'push',
   } as const
@@ -246,10 +256,11 @@ function PushAction({
       ) : (
         <Tooltip>
           <TooltipTrigger render={<Button {...props} />}>{label}</TooltipTrigger>
-          <TooltipContent className="max-w-80">Pushes this version and the {sends.length - 1 === 1 ? 'one' : sends.length - 1} before it</TooltipContent>
+          <TooltipContent className="max-w-80">
+            {tagsOnly ? 'Pushes your tag changes' : `Pushes this version and the ${sends.length - 1 === 1 ? 'one' : sends.length - 1} before it`}
+          </TooltipContent>
         </Tooltip>
       )}
-      <TagMoveDialog project={project} version={v} open={tagOpen} onOpenChange={setTagOpen} onConfirm={() => push(project.id, v.number)} />
     </>
   )
 }

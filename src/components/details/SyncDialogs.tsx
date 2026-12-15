@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
+import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group'
@@ -7,24 +8,23 @@ import { type Project, shortWhen, type Version } from '@/data/sample'
 import { cn } from '@/lib/utils'
 import { useStore } from '@/state/store'
 import { VersionTitle } from './VersionRef'
-import { unpushed } from './sync'
+import { changedTags, isUnpushed, localTagOn, serverTagOn, unpushed } from './sync'
 
 /**
  * Decision dialogs from the version-conflict section (Figma 3368:20343), built on one pattern (Smera, 2026-12-13):
- * the title states a fact, one line says what to do, the affected versions are a capped list, each choice says what
+ * the title states a fact, one line says what to do, the affected versions are listed, each choice says what
  * happens in one line, and the main button names the outcome.
  */
-
-/** Versions listed before "+ N more". */
-const LIST_CAP = 3
 
 function who(v: Version) {
   return v.author.name === 'Sam Garcia' ? 'You' : v.author.name
 }
 
+/**
+ * Every version is listed. Past about three and a half rows the list scrolls inside the dialog, so the choices and
+ * buttons stay in view; nothing hides behind "+ N more" (Smera, 2026-12-15; same as the Share dialog's access list).
+ */
 function VersionList({ heading, link, rows }: { heading?: string; link?: React.ReactNode; rows: { label?: string; version: Version }[] }) {
-  const shown = rows.slice(0, LIST_CAP)
-  const more = rows.length - shown.length
   return (
     <div className="flex min-w-0 flex-col gap-2">
       {heading && (
@@ -33,8 +33,8 @@ function VersionList({ heading, link, rows }: { heading?: string; link?: React.R
           {link}
         </div>
       )}
-      <ul className="divide-y divide-border rounded-md border border-border">
-        {shown.map(({ label, version: v }) => (
+      <ul className="max-h-[146px] divide-y divide-border overflow-y-auto rounded-md border border-border">
+        {rows.map(({ label, version: v }) => (
           <li key={`${label}-${v.number}`} className="flex items-center gap-3 px-3 py-2.5">
             {label && <span className="w-16 shrink-0 text-muted-foreground text-xs">{label}</span>}
             <VersionTitle version={v} className="min-w-0 flex-1 truncate font-medium text-foreground text-sm" />
@@ -44,7 +44,6 @@ function VersionList({ heading, link, rows }: { heading?: string; link?: React.R
             <code className="shrink-0 font-mono text-muted-foreground text-xs">{v.id}</code>
           </li>
         ))}
-        {more > 0 && <li className="px-3 py-2.5 text-muted-foreground text-sm">+ {more} more</li>}
       </ul>
     </div>
   )
@@ -154,49 +153,112 @@ export function ConflictDialog({
   )
 }
 
-/** Before a push, when a tag also moved on the server since this machine last synced (Tag 1 3375:23796). */
-export function TagMoveDialog({
+/** One side of a tag row: the version that has the tag, or what's there instead. */
+function TagSide({ label, version, note }: { label: string; version: Version | null; note?: string }) {
+  return (
+    <div className="flex min-w-0 items-center gap-2">
+      <span className="w-11 shrink-0 text-muted-foreground text-xs">{label}</span>
+      {version ? (
+        <>
+          <VersionTitle version={version} className="min-w-0 truncate font-medium text-foreground text-sm" />
+          <code className="shrink-0 font-mono text-muted-foreground text-xs">{version.id}</code>
+          {note && <span className="shrink-0 text-muted-foreground text-xs">· {note}</span>}
+        </>
+      ) : (
+        <span className="text-muted-foreground text-sm">{note}</span>
+      )}
+    </div>
+  )
+}
+
+/**
+ * Tag 4 (3488:28752), Tag 5 (3488:30024), Tag 6 (3488:31261): tags this machine changed that the server also changed.
+ * Opened from a refused push (Keep mine selected: the person was pushing) or from the rail's "Tags differ" banner
+ * (Use the server's selected: the person is receiving). Keep mine from a push is the force push; from the banner it
+ * keeps the tags here and the next push asks again. Use the server's is the manual pull (14 Dec review).
+ */
+export function TagsDifferDialog({
   project,
-  version,
   open,
   onOpenChange,
-  onConfirm,
+  push,
 }: {
   project: Project
-  version: Version
   open: boolean
   onOpenChange: (open: boolean) => void
-  onConfirm: () => void
+  /** Set when a push was refused: the version that was being pushed. Unset when opened from the banner. */
+  push?: { upTo: number } | null
 }) {
-  const move = project.serverTagMove
-  if (!move) return null
-  const now = { ...version, description: move.on, author: move.by, justNow: false, hoursAgo: 1, ageDays: 0 }
+  const { resolveTags } = useStore()
+  const [choice, setChoice] = useState<'keep' | 'server'>(push ? 'keep' : 'server')
+  // Each opening starts on the choice that fits where it came from.
+  const [wasOpen, setWasOpen] = useState(open)
+  if (open !== wasOpen) {
+    setWasOpen(open)
+    if (open) setChoice(push ? 'keep' : 'server')
+  }
+  const tags = changedTags(project)
+  const one = tags.length === 1 ? tags[0] : null
+  const keepText = push
+    ? `Your tags replace the server’s. Anyone who installs ${one ?? 'these tags'} gets your ${one ? 'version' : 'versions'}.`
+    : 'Your tags stay on this machine. Your next push replaces the server’s.'
+
+  const confirm = () => {
+    resolveTags(project.id, choice, { push: choice === 'keep' && push != null, upTo: push?.upTo })
+    onOpenChange(false)
+  }
+
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-[520px]">
+      <DialogContent className="max-w-[560px]">
         <DialogHeader>
-          <DialogTitle>Tag “{move.tag}” is on another version on the server</DialogTitle>
-          <DialogDescription>
-            Pushing moves it to your version. Anyone who installs “{move.tag}” gets your version.
-          </DialogDescription>
+          <DialogTitle>Tags differ from the server</DialogTitle>
+          <DialogDescription>These tags changed on the server since your last sync.</DialogDescription>
         </DialogHeader>
-        <VersionList
-          heading={`Tag “${move.tag}”`}
-          rows={[
-            { label: 'Now on', version: now },
-            { label: 'After push', version },
-          ]}
-        />
+
+        <div className="flex min-w-0 flex-col gap-2">
+          <span className="font-medium text-muted-foreground text-xs">{tags.length === 1 ? '1 tag' : `${tags.length} tags`}</span>
+          {/* Every tag is listed; a long list scrolls so the choices stay in view (Smera, 2026-12-15). */}
+          <ul className="max-h-[200px] divide-y divide-border overflow-y-auto rounded-md border border-border">
+            {tags.map((t) => {
+              const mine = localTagOn(project, t)
+              return (
+                <li key={t} className="flex items-start gap-3 px-3 py-2.5">
+                  <span className="w-[72px] shrink-0 pt-0.5">
+                    <Badge variant="outline" className="max-w-full">
+                      <span className="truncate">{t}</span>
+                    </Badge>
+                  </span>
+                  <div className="flex min-w-0 flex-1 flex-col gap-1">
+                    <TagSide label="Server" version={serverTagOn(project, t)} note={serverTagOn(project, t) ? undefined : 'Not on the server'} />
+                    <TagSide label="Yours" version={mine} note={mine ? (isUnpushed(project, mine) ? 'Not pushed' : undefined) : 'Removed'} />
+                  </div>
+                </li>
+              )
+            })}
+          </ul>
+        </div>
+
+        <div className="flex flex-col gap-2">
+          <RadioGroup value={choice} onValueChange={(v) => setChoice(v as typeof choice)} aria-label="Which tags to keep">
+            <RadioGroupItem value="keep" variant="box" description={keepText} className={cn('w-full', choice === 'keep' && 'border-primary')}>
+              Keep mine
+            </RadioGroupItem>
+            <RadioGroupItem
+              value="server"
+              variant="box"
+              description="Your tag changes on this machine are undone. Versions don’t change."
+              className={cn('w-full', choice === 'server' && 'border-primary')}
+            >
+              Use the server’s
+            </RadioGroupItem>
+          </RadioGroup>
+          <p className="text-muted-foreground text-xs">To keep some of each, cancel and edit the tags on this machine.</p>
+        </div>
+
         <DialogFooter>
           <DialogClose render={<Button variant="secondary" />}>Cancel</DialogClose>
-          <Button
-            onClick={() => {
-              onOpenChange(false)
-              onConfirm()
-            }}
-          >
-            Push and move tag
-          </Button>
+          <Button onClick={confirm}>{choice === 'server' ? 'Use the server’s tags' : push ? 'Push my tags' : 'Keep mine'}</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>

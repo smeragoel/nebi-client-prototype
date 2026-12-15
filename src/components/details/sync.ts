@@ -92,3 +92,45 @@ export function gutters(p: Project, rows: RailVersion[]): Gutter[] {
     }
   })
 }
+
+/* ------------------------------------------------------------------ */
+/* Tags on this machine vs the server (14 Dec review, Figma 05 Tags)    */
+/* ------------------------------------------------------------------ */
+
+/** `latest` always marks the newest version, so it's never edited by hand or compared. */
+export const AUTO_TAG = 'latest'
+
+/** The version on this machine that has `tag`, or null. */
+export function localTagOn(p: Project, tag: string): Version | null {
+  return p.versions.find((v) => v.tags.includes(tag)) ?? null
+}
+
+/** The server's version for a tag that differs, or null when the server has no such tag. */
+export function serverTagOn(p: Project, tag: string): Version | null {
+  const n = p.serverTags?.[tag]
+  if (n == null) return null
+  return p.versions.find((v) => v.number === n) ?? p.serverOnly.find((v) => v.number === n) ?? null
+}
+
+/** Tags that aren't where the server has them. */
+export function changedTags(p: Project): string[] {
+  return Object.keys(p.serverTags ?? {})
+}
+
+/**
+ * A tag shows dashed on a version that's on the server when the server has it somewhere else (Tag 2 3485:64313). On a
+ * version that isn't pushed, the tag stays plain: the whole version is waiting to be pushed (#739 Q3).
+ */
+export function tagDiffers(p: Project, v: Version, tag: string, serverOnly = false): boolean {
+  if (serverOnly || p.serverVersion == null || isUnpushed(p, v)) return false
+  return p.serverTags != null && tag in p.serverTags && p.serverTags[tag] !== v.number
+}
+
+/** The banner shows when the server also moved a tag that's on a version the server has, or that was removed here. */
+export function showTagsBanner(p: Project): boolean {
+  if (!p.tagsDiffer || p.tagsKept) return false
+  return changedTags(p).some((t) => {
+    const on = localTagOn(p, t)
+    return on == null || !isUnpushed(p, on)
+  })
+}

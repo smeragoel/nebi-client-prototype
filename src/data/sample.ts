@@ -60,8 +60,19 @@ export type Project = {
    * then: `serverOnly` is listed on a second line in the rail until the person chooses Keep mine or Use the server's.
    */
   split?: boolean
-  /** A tag someone else moved on the server since this machine last synced (nebi#731 Tags). Pushing it asks first. */
-  serverTagMove?: { tag: string; on: string; by: Person; when: string }
+  /**
+   * Tags that aren't where the server has them, each with the server's version (`number`) or null when the server has
+   * no such tag. Set by editing tags on this machine (Tag 1 3486:31123) or by auto-pull finding a tag the server moved.
+   * A changed tag on a version that's on the server shows dashed until it's pushed (Tag 2 3485:64313).
+   */
+  serverTags?: Record<string, number | null>
+  /**
+   * The server also changed those tags since this machine last synced (14 Dec review): a push is refused and asks
+   * (Tag 5 3488:30024), and the rail shows "Tags differ from the server" (Tag 3 3486:29981).
+   */
+  tagsDiffer?: boolean
+  /** "Keep mine" was chosen from the banner: the banner goes until the next push, which asks again (Philip, 14 Dec). */
+  tagsKept?: boolean
   /** Position of the server's latest version in `versions` (the base of any unpushed versions). */
   serverVersion: number | null
   installedVersion: number | null
@@ -245,14 +256,40 @@ function syncExamples(): Project[] {
   ]
 }
 
-/** Project_1 where Alex moved `prod` on the server and this machine tagged its unpushed version `prod` too (Tag 1 3375:23796). */
+/** Sets each version's tags from `byVersion` (version number → tags); versions not listed keep theirs. */
+function retag(p: Project, byVersion: Record<number, string[]>): Version[] {
+  return p.versions.map((v) => (v.number in byVersion ? { ...v, tags: byVersion[v.number] } : v))
+}
+
+/**
+ * Project_1 where this machine tagged its unpushed version `prod` and someone moved `prod` to "Added the pytorch
+ * channel" on the server. The tag is on a version that isn't pushed, so nothing shows until the push (#739 Q3), which
+ * is refused and asks (Tag 5 3488:30024).
+ */
 export function tagConflictProject1(p: Project): Project {
+  return { ...p, versions: retag(p, { 3: ['gpu'], 7: ['latest', 'prod'] }), serverTags: { prod: 4 }, tagsDiffer: true }
+}
+
+/** Project_1 after moving `prod` to "Swapped tensorflow for scikit-learn" on this machine, not pushed yet (Tag 2 3485:64313). */
+export function tagsNotPushedProject1(p: Project): Project {
+  return { ...p, versions: retag(p, { 3: ['gpu'], 5: ['stable', 'prod'] }), serverTags: { prod: 3 } }
+}
+
+/** The same move, but auto-pull found that `prod` also moved on the server, to "Added the pytorch channel" (Tag 3 3486:29981). */
+export function tagsDifferProject1(p: Project): Project {
+  return { ...tagsNotPushedProject1(p), serverTags: { prod: 4 }, tagsDiffer: true }
+}
+
+/**
+ * Four tags differ (Tag 6 3488:31261): `prod` moved on both sides, `stable` removed here, `gpu` moved here while the
+ * server moved it too, and `beta` on an unpushed version while the server has it on "Manual snapshot".
+ */
+export function tagsDifferManyProject1(p: Project): Project {
   return {
     ...p,
-    versions: p.versions.map((v) =>
-      v.number === 7 ? { ...v, tags: ['latest', 'prod'] } : { ...v, tags: v.tags.filter((t) => t !== 'prod') },
-    ),
-    serverTagMove: { tag: 'prod', on: 'Added the pytorch channel', by: ALEX, when: '1 h ago' },
+    versions: retag(p, { 3: [], 5: ['prod'], 6: ['gpu'], 7: ['latest', 'beta'] }),
+    serverTags: { prod: 4, stable: 5, gpu: 1, beta: 2 },
+    tagsDiffer: true,
   }
 }
 

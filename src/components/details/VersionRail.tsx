@@ -11,7 +11,8 @@ import { type Project, shortWhen, type Version, versionName } from '@/data/sampl
 import { cn } from '@/lib/utils'
 import { notBuilt, useStore } from '@/state/store'
 import { VersionTitle } from './VersionRef'
-import { type Gutter, gutters, type RailVersion, railVersions } from './sync'
+import { TagBadge } from './TagBadge'
+import { type Gutter, gutters, type RailVersion, railVersions, showTagsBanner } from './sync'
 
 /**
  * Left rail of project details, in chain order, newest first (nebi#731). Rows follow `Version timeline / Row`
@@ -28,12 +29,15 @@ export function VersionRail({
   selected,
   onSelect,
   onResolve,
+  onResolveTags,
 }: {
   project: Project
   selected: number
   onSelect: (n: number) => void
   /** Opens the decision dialog from the out-of-sync banner. */
   onResolve: () => void
+  /** Opens the tags dialog from the "Tags differ" banner (Tag 3 3486:29981). */
+  onResolveTags: () => void
 }) {
   const [query, setQuery] = useState('')
   const [collapsed, setCollapsed] = useState(false)
@@ -136,6 +140,19 @@ export function VersionRail({
             <AlertDescription>Choose what to do with your unpushed versions before pushing them.</AlertDescription>
             <AlertAction>
               <Button variant="outline" size="xs" onClick={onResolve}>
+                Choose
+              </Button>
+            </AlertAction>
+          </Alert>
+        )}
+
+        {showTagsBanner(project) && (
+          <Alert variant="warning">
+            <TriangleAlert aria-hidden />
+            <AlertTitle>Tags differ from the server</AlertTitle>
+            <AlertDescription>Choose which tags to keep.</AlertDescription>
+            <AlertAction>
+              <Button variant="outline" size="xs" onClick={onResolveTags}>
                 Choose
               </Button>
             </AlertAction>
@@ -273,12 +290,15 @@ function VersionRow({
       <span className="flex min-h-5 w-full items-center gap-1.5">
         <VersionTitle version={v} className="min-w-0 flex-1 truncate font-medium text-foreground text-sm leading-5" />
         {shown.map((tag) => (
-          <Tooltip key={tag}>
-            <TooltipTrigger render={<Badge variant="outline" className="max-w-24 shrink-0" />}>
-              <span className="truncate">{tag}</span>
-            </TooltipTrigger>
-            <TooltipContent>{v.tags.length > 1 ? `Tags: ${v.tags.join(', ')}` : `Tag: ${tag}`}</TooltipContent>
-          </Tooltip>
+          <TagBadge
+            key={tag}
+            project={project}
+            version={v}
+            tag={tag}
+            serverOnly={v.serverOnly}
+            plainTip={v.tags.length > 1 ? `Tags: ${v.tags.join(', ')}` : `Tag: ${tag}`}
+            className="max-w-24 shrink-0"
+          />
         ))}
         {moreTags.length > 0 && <span className="sr-only">and {moreTags.length} more tags</span>}
         {isInstalling ? (

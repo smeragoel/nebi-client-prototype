@@ -64,11 +64,15 @@
     "JobRunning": "2435:7405",
     "ConflictSplit": "3369:20717",
     "ConflictDialog": "3372:21947",
-    "TagConflict": "3375:23796",
+    "TagEdit": "3486:31123",
+    "TagNotPushed": "3485:64313",
+    "TagsDiffer": "3486:29981",
+    "TagsDifferMany": "3488:31261",
+    "TagConflict": "3488:30024",
     "DeleteVersion": "3374:24465",
     "SyncDiverged": "3369:20717",
     "SyncDivergedMany": "3373:22853",
-    "SyncTagMoved": "3375:23796",
+    "SyncTagMoved": "3488:30024",
     "SyncNewOnServer": "2898:9525"
   }
 }

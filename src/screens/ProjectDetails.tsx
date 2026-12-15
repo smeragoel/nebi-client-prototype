@@ -1,7 +1,7 @@
 import { Copy, Share2, TriangleAlert, Unlink } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { Link, useParams, useSearchParams } from 'react-router-dom'
-import { ConflictDialog } from '@/components/details/SyncDialogs'
+import { ConflictDialog, TagsDifferDialog } from '@/components/details/SyncDialogs'
 import { VersionPanel } from '@/components/details/VersionPanel'
 import { VersionRail } from '@/components/details/VersionRail'
 import { railVersions } from '@/components/details/sync'
@@ -28,6 +28,7 @@ export default function ProjectDetails() {
   const [unlinking, setUnlinking] = useState(false)
   /** The decision dialog: `push` is set when a push was refused, null when opened from the banner. */
   const [conflict, setConflict] = useState<{ push: { upTo: number } | null } | null>(null)
+  const [tagsDiffer, setTagsDiffer] = useState<{ push: { upTo: number } | null } | null>(null)
   const project = projects.find((p) => p.id === id)
 
   // `?scenario=conflict` etc. load a sample-data setup (linked from /screens), then drop the param.
@@ -138,6 +139,7 @@ export default function ProjectDetails() {
           selected={selected.number}
           onSelect={(n) => setParams({ v: String(n) }, { replace: true })}
           onResolve={() => setConflict({ push: null })}
+          onResolveTags={() => setTagsDiffer({ push: null })}
         />
         <div className="w-px shrink-0 bg-border" aria-hidden />
         {/* Keyed so picking another version starts its details at the top. */}
@@ -147,11 +149,18 @@ export default function ProjectDetails() {
             version={selected}
             serverOnly={selected.serverOnly}
             onConflict={(upTo) => setConflict({ push: { upTo } })}
+            onTagsDiffer={(upTo) => setTagsDiffer({ push: { upTo } })}
           />
         </div>
       </div>
 
       <ConflictDialog project={project} open={conflict != null} onOpenChange={(o) => !o && setConflict(null)} push={conflict?.push} />
+      <TagsDifferDialog
+        project={project}
+        open={tagsDiffer != null}
+        onOpenChange={(o) => !o && setTagsDiffer(null)}
+        push={tagsDiffer?.push}
+      />
       {serverProject && <ShareDialog project={serverProject} open={sharing} onOpenChange={setSharing} />}
       <UnlinkDialog project={project} open={unlinking} onOpenChange={setUnlinking} />
       <ProjectTour />
