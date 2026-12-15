@@ -1,10 +1,11 @@
 import { useState } from 'react'
+import { useNavigate } from 'react-router-dom'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group'
 import { type Project, shortWhen, type Version } from '@/data/sample'
 import { cn } from '@/lib/utils'
-import { notBuilt, useStore } from '@/state/store'
+import { useStore } from '@/state/store'
 import { VersionTitle } from './VersionRef'
 import { unpushed } from './sync'
 
@@ -68,10 +69,20 @@ export function ConflictDialog({
   push?: { upTo: number } | null
 }) {
   const { resolveSplit } = useStore()
+  const navigate = useNavigate()
   const [choice, setChoice] = useState<'keep' | 'server'>('keep')
   const mine = unpushed(project)
   const n = mine.length
   const server = [...project.serverOnly].sort((a, b) => b.number - a.number)
+  // Compare only the two newest: the server's on the left, mine on the right (Philip, Tyler, 2026-12-14). That diff is
+  // what the choice changes: Use the server's loses the + rows, Keep mine leaves out the − rows.
+  const compareNewest = () => {
+    const theirs = server[0]
+    const ours = mine.at(-1)
+    if (!theirs || !ours) return
+    onOpenChange(false)
+    navigate(`/projects/${project.id}/compare?from=${ours.number}&base=${theirs.number}&to=${ours.number}`)
+  }
   const installedIsMine = mine.some((v) => v.number === project.installedVersion)
   const newestMine = mine.at(-1)
   const pushingOne = push != null && newestMine != null && push.upTo !== newestMine.number
@@ -112,8 +123,8 @@ export function ConflictDialog({
         <VersionList
           heading={server.length === 1 ? '1 version' : `${server.length} versions`}
           link={
-            <Button variant="link" size="xs" className="h-auto p-0" onClick={() => notBuilt('Compare with yours')}>
-              Compare with yours
+            <Button variant="link" size="xs" className="h-auto p-0" onClick={compareNewest}>
+              Compare newest versions
             </Button>
           }
           rows={server.map((version) => ({ version }))}

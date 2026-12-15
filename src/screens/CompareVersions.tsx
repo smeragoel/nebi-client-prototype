@@ -67,13 +67,19 @@ export default function CompareVersions() {
   }
   const exit = () => navigate(`/projects/${project.id}${params.get('from') ? `?v=${params.get('from')}` : ''}`)
 
-  // Versions have no numbers (nebi#702): the description and short ID name them.
+  // While split, the server's latest is its newest version this machine hasn't downloaded (nebi#731).
+  const serverLatest = project.split && project.serverOnly.length ? Math.max(...project.serverOnly.map((v) => v.number)) : project.serverVersion
+
+  // Versions have no numbers (nebi#702): the description and short ID name them. Server-only and unpushed versions
+  // carry the same words as their rows ("Not downloaded", "Not pushed"; Smera, 2026-12-14).
   const label = (n: number) => {
     const v = all.find((x) => x.number === n)
     const name = v ? `${v.description || 'Version'} · ${v.id}` : String(n)
     const notes = [
       project.installedVersion === n && 'installed',
-      project.serverVersion === n && 'latest on server',
+      serverLatest === n && 'latest on server',
+      v?.state === 'server-only' && 'not downloaded',
+      v?.state === 'not-pushed' && 'not pushed',
     ].filter(Boolean)
     return notes.length ? `${name} (${notes.join(', ')})` : name
   }
