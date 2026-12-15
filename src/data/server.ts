@@ -48,7 +48,10 @@ export type Connection = {
 }
 
 export const DEFAULT_CONNECTION: Connection = { url: 'nebi.openteams.ai', auth: 'oidc', signedInAs: 'sam@openteams.ai' }
-/** A server with sign-in turned off (Figma 02f, 3401:26915). */
+/**
+ * A server with sign-in turned off (Figma 3401:26915). **Parked 2026-12-14:** a server always has sign-in; testing
+ * uses a dev-mode sign-in instead. Only `/server?state=no-sign-in` still reaches it; it's off `/screens` and out of Connect.
+ */
 export const NO_SIGN_IN_CONNECTION: Connection = { url: 'localhost:8460', auth: 'none', signedInAs: '' }
 
 /** Server names that are taken by projects this account can't see, so a first push with that name is refused. */
@@ -98,7 +101,7 @@ export const INITIAL_SERVER_PROJECTS: ServerProject[] = [
   },
   {
     id: 'oci-test', name: 'oci-test', owners: ['jordan'], role: 'edit', versionCount: 1,
-    latest: { id: '3638037', description: '', pushedBy: 'jordan', pushedAgo: '12 Nov' },
+    latest: { id: '3638037', description: 'Initial project creation', pushedBy: 'jordan', pushedAgo: '12 Nov' },
     access: [{ principal: who('jordan'), role: 'owner' }, { principal: who('team-nebi'), role: 'edit' }],
   },
   {
@@ -134,8 +137,8 @@ export const ME_USERNAME = 'sam'
 /** "you" for the signed-in user, the username otherwise. */
 export const userLabel = (username: string) => (username === ME_USERNAME ? 'you' : username)
 
-/** How a latest version is named in the list: its description, or its short ID (nebi#739 Q8, option A). */
-export const latestName = (v: LatestVersion) => v.description.trim() || `Version ${v.id}`
+/** How a latest version is named in the list: its description, which is never empty (Philip, 2026-12-14). */
+export const latestName = (v: LatestVersion) => v.description.trim()
 
 export const ROLE_LABEL: Record<Role, string> = { owner: 'Owner', edit: 'Can edit', view: 'Can view' }
 

@@ -293,7 +293,7 @@ function ProjectRow({ project: p, onUninstall }: { project: Project; onUninstall
       <TableCell className="h-10 max-w-0 py-2">
         {installed ? (
           <span className="flex min-w-0 items-center gap-2">
-            <span className="truncate" title={installed.description}>{installed.description || `Version ${installed.id}`}</span>
+            <span className="truncate" title={installed.description}>{installed.description}</span>
             {installed.tags[0] && <Badge variant="secondary" className="shrink-0">{installed.tags[0]}</Badge>}
           </span>
         ) : (

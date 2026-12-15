@@ -420,7 +420,7 @@ export function shortWhen(v: Pick<Version, 'ageDays' | 'justNow' | 'hoursAgo'>) 
 
 /** Plain-text name, for labels that can't hold markup (aria, select options). Same characters as <VersionRef>. */
 export function versionName(v: Pick<Version, 'description' | 'id'>) {
-  return v.description.trim() ? `“${v.description.trim()}” (${v.id})` : `Version (${v.id})`
+  return `“${v.description.trim()}” (${v.id})`
 }
 
 /** A fresh 7-character ID for a version made in this session. */

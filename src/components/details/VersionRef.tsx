@@ -9,16 +9,16 @@ import { cn } from '@/lib/utils'
  *
  * - `plain`: no semibold, for muted secondary text such as the Edit tags menu's "on …" hint.
  * - `truncate`: in a single line, shorten the description (the ellipsis sits inside the quotes) and always keep the ID.
- * - A version without a description reads "version (4a2e9f1)" (`lead` capitalises it at the start of a sentence).
+ * - Every version has a description (Philip, 2026-12-14: descriptions are required), so there's no fallback.
  */
 export function VersionRef({
   version: v,
-  lead = false,
   plain = false,
   truncate = false,
   className,
 }: {
   version: Pick<Version, 'description' | 'id'>
+  /** No longer changes anything (it capitalised the old "version (id)" fallback); kept so callers don't break. */
   lead?: boolean
   plain?: boolean
   truncate?: boolean
@@ -26,7 +26,6 @@ export function VersionRef({
 }) {
   const d = v.description.trim()
   const weight = !plain && 'font-semibold'
-  if (!d) return <span className={cn(weight, className)}>{`${lead ? 'Version' : 'version'} (${v.id})`}</span>
   if (truncate) {
     return (
       <span className={cn('inline-flex min-w-0 max-w-full items-baseline', weight, className)}>
@@ -38,8 +37,7 @@ export function VersionRef({
   return <span className={cn(weight, className)}>{`“${d}” (${v.id})`}</span>
 }
 
-/** Title text for a version: its description, or "No description" (muted where it's shown). */
+/** Title text for a version: its description. Descriptions are required (Philip, 2026-12-14), so it's never empty. */
 export function VersionTitle({ version: v, className }: { version: Pick<Version, 'description'>; className?: string }) {
-  const d = v.description.trim()
-  return <span className={cn(className, !d && 'font-normal text-muted-foreground')}>{d || 'No description'}</span>
+  return <span className={className}>{v.description.trim()}</span>
 }

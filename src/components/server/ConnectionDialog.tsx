@@ -6,7 +6,7 @@ import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, Di
 import { Input } from '@/components/ui/input'
 import { Spinner } from '@/components/ui/spinner'
 import { Tabs, TabsList, TabsPanel, TabsTab } from '@/components/ui/tabs'
-import { DEFAULT_CONNECTION, NO_SIGN_IN_CONNECTION } from '@/data/server'
+import { DEFAULT_CONNECTION } from '@/data/server'
 import { useStore } from '@/state/store'
 
 /**
@@ -23,14 +23,14 @@ const CODES = ['WDJB-MJHT', 'QKRT-4LXP', 'HNVC-7ZMA']
 
 /**
  * Figma `02b - Connect server (dialog)` 2099:4743 and `02e Connect and sign in` 3399:26572.
- * No Authentication toggle: the server says whether it needs a sign-in (nebi#739 change 6). A server
- * with sign-in off connects at once; any other opens the browser sign-in, which shows a code to confirm
+ * No Authentication toggle: the server says whether it needs a sign-in (nebi#739 change 6). Every server
+ * needs one (sign-in off was dropped on 2026-12-14), so Connect always opens the browser sign-in, which shows a code to confirm
  * there (the device sign-in from nebi#599). The sign-in dialog has two tabs, Browser and API token; the
  * token tab matches `nebi login --token` (Q5, changed in the 14 Dec review: the UI matches the CLI). Tabs
  * replaced a "Sign in with an API token instead" link after Philip found the swapping dialog unexpected.
  *
  * The prototype has no browser to wait for, so **Open sign-in page** stands in for confirming the code.
- * Hosts for the other answers: `localhost…` has no sign-in, a host with `down` can't be reached, a host
+ * Hosts for the other answers: a host with `down` can't be reached, a host
  * with `notnebi` isn't a Nebi server. A token with `bad` or `expired` in it, or shorter than 12
  * characters, isn't accepted.
  */
@@ -65,11 +65,6 @@ export function ConnectDialog({
       setBusy(false)
       if (/down/i.test(name)) return setError(`Couldn’t reach ${name}. Check the address and your network, then try again.`)
       if (/notnebi/i.test(name)) return setError(`${name} answered, but it isn’t a Nebi server this app can use.`)
-      if (/^localhost/i.test(name)) {
-        connect({ ...NO_SIGN_IN_CONNECTION, url: clean })
-        onOpenChange(false)
-        return
-      }
       setHost(clean)
       setAttempt((n) => n + 1)
       setStep('signin')
