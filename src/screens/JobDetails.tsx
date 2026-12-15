@@ -7,7 +7,7 @@ import { Breadcrumb, BreadcrumbItem, BreadcrumbLink, BreadcrumbList, BreadcrumbP
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { toast } from '@/components/ui/toast'
-import { absoluteTime, isActive, isCancellable, jobDuration } from '@/data/jobs'
+import { absoluteTime, isActive, isCancellable, JOB_TYPE_LABEL, jobDuration } from '@/data/jobs'
 import { useStore } from '@/state/store'
 
 /**
@@ -52,7 +52,8 @@ export default function JobDetails() {
     const url = URL.createObjectURL(new Blob([`${text}\n`], { type: 'text/plain' }))
     const a = document.createElement('a')
     a.href = url
-    a.download = `nebi-${job.type}-${job.id.slice(0, 8)}.log`
+    // Named from the job's label, so no internal type like "rebase" reaches the person (design QA I7).
+    a.download = `nebi-${JOB_TYPE_LABEL[job.type].toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')}-${job.id.slice(0, 8)}.log`
     a.click()
     URL.revokeObjectURL(url)
   }

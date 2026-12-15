@@ -46,6 +46,13 @@ export type Job = {
    * Jobs that act on several versions (push, pull, rebase, take the server's versions, import) have none.
    */
   version?: number
+  /**
+   * That version's 7-character ID. Numbers change when versions move on top of the server's (Keep mine), so the name
+   * is looked up by ID (design QA B4).
+   */
+  versionId?: string
+  /** A seeded running job that finishes once its last line streams in, then starts the queued job behind it. */
+  autoFinish?: boolean
 }
 
 /** Job names (Figma 05a 2399:7084, 05d 3395:25311). */
@@ -110,22 +117,22 @@ export const lockLines = [
 export const restoreLines = ['Restoring pixi.toml...', 'Restoring pixi.lock...', 'Workspace restored successfully']
 
 /**
- * sandbox's install always fails (Figma UX review `02 Install failed` 3184:13506): tensorflow's download drops.
+ * sandbox's install always fails (Figma UX review `02 Install failed` 3184:13506): jupyterlab's download drops. The
+ * packages match sandbox's only version (python 3.11, numpy, jupyterlab, ipykernel; design QA I9).
  * The seeded failed job and every new install of sandbox write these lines after `Running: pixi install -v`.
  */
 export const sandboxDownloadLines = [
   ' INFO pixi_core::lock_file::update: updating lock-file',
   " INFO pixi_core::install: installing environment 'default' for linux-64",
-  ' INFO rattler::install: downloading numpy-2.1.3-py312h5f1b2c_0.conda',
-  ' INFO rattler::install: downloading pandas-2.2.3-py312hf9745cd_1.conda',
-  ' INFO rattler::install: downloading scipy-1.14.1-py312h7d485d2_0.conda',
-  ' INFO rattler::install: downloading matplotlib-3.9.2-py312h7900ff3_1.conda',
-  ' INFO rattler::install: downloading tensorflow-2.18.0-cpu_py312h1a3f8f9_0.conda',
+  ' INFO rattler::install: downloading python-3.11.10-hc5c86c4_3_cpython.conda',
+  ' INFO rattler::install: downloading numpy-2.1.3-py311h71ddf71_0.conda',
+  ' INFO rattler::install: downloading ipykernel-6.29.5-pyh3099207_0.conda',
+  ' INFO rattler::install: downloading jupyterlab-4.2.5-pyhd8ed1ab_0.conda',
 ]
 
 export const sandboxErrorLines = [
-  'Error:   × failed to fetch tensorflow-2.18.0-cpu_py312h1a3f8f9_0.conda',
-  '  ├─> error sending request for url (https://conda.anaconda.org/conda-forge/linux-64/tensorflow-2.18.0-cpu_py312h1a3f8f9_0.conda)',
+  'Error:   × failed to fetch jupyterlab-4.2.5-pyhd8ed1ab_0.conda',
+  '  ├─> error sending request for url (https://conda.anaconda.org/conda-forge/noarch/jupyterlab-4.2.5-pyhd8ed1ab_0.conda)',
   '  ╰─> connection closed before message completed',
   'Cleaning up job artifact: /home/user/sandbox/.pixi/envs',
 ]
@@ -176,7 +183,7 @@ export function sampleJobs(now = Date.now()): Job[] {
       pending: [],
     },
     {
-      // 05c: Running. The last lines stream in while the page is open; the job itself stays running.
+      // 05c: Running. The last lines stream in while the page is open, then it finishes and the queued Pull runs (design QA F9).
       id: 'b3e21d07-6c4f-4a9b-8f12-7d95e0c43a68',
       type: 'push',
       projectId: 'project-1',
@@ -186,21 +193,24 @@ export function sampleJobs(now = Date.now()): Job[] {
       endedAt: null,
       log: [
         'Pushing Project_1 to https://nebi.openteams.ai',
-        ' Server’s latest version: e1b2049 “Bumped Python to 3.12”',
-        ' Ready to push: 1 version',
-        ' Sending 7f3d2b1 “Added scipy for the new solver”',
+        ' Server’s latest version: “Bumped Python to 3.12” (e1b2049)',
+        ' Pushing 1 version',
+        ' Sending “Added scipy for the new solver” (7f3d2b1)',
       ],
-      pending: ['   uploading pixi.toml (1.2 KB)', '   uploading pixi.lock (184 KB)'],
+      pending: ['   uploading pixi.toml (1.2 KB)', '   uploading pixi.lock (184 KB)', 'Push finished'],
+      autoFinish: true,
+      version: 7,
+      versionId: '7f3d2b1',
     },
     done('9a7d4e2c-1f36-4b88-a0c5-e62b9f0d8471', 'install', 'sandbox', 'failed', 30 * MIN, 42, [
       'Running: pixi install -v',
       ...sandboxDownloadLines,
       ...sandboxErrorLines,
-    ], { error: SANDBOX_INSTALL_ERROR, version: 1 }),
+    ], { error: SANDBOX_INSTALL_ERROR, version: 1, versionId: 'c73e19a' }),
     done('2c58f1b9-8e04-47d1-b6a3-5f19c7e20d94', 'create_version', 'project-1', 'succeeded', 35 * MIN, 72, [
       'Writing custom pixi.toml content',
       ...lockLines,
-    ], { version: 7 }),
+    ], { version: 7, versionId: '7f3d2b1' }),
     done('71e6b0d3-4a92-4c5f-9d18-c3a07e5f6b21', 'reset_to_server', 'oci-registry', 'cancelled', 5 * HOUR, 3, [
       'Deleting 1 unpushed version',
       'Cancelled before the server’s versions were pulled',
@@ -208,12 +218,11 @@ export function sampleJobs(now = Date.now()): Job[] {
     done('d9f3a8c1-5b27-4e60-8a4d-1e6c2b9f7035', 'rebase', 'project-1', 'succeeded', 26 * HOUR, 6, [
       'Pulling the server’s versions',
       'Moving 1 version onto the server’s latest',
-      ' a4c91e2 → 7f3d2b1 “Added scipy for the new solver”',
       'Done',
     ]),
     done('5e8b2f47-0c1a-4d93-b7e6-8f3d5a1c9e02', 'server_import', 'project-pulled-from-server', 'succeeded', 29 * HOUR, 90, [
       'Importing Project_1 from https://nebi.openteams.ai as Project_1_copy',
-      'Recording 3 versions',
+      'Recording 5 versions',
       'Writing pixi.toml and pixi.lock to /home/user/Project_1_copy',
       'Import finished',
     ]),

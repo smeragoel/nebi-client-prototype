@@ -24,7 +24,10 @@ const STATUS_CLASS: Record<JobStatus, string> = {
  */
 export function JobName({ job }: { job: Job }) {
   const { projects } = useStore()
-  const v = job.version == null ? undefined : projects.find((p) => p.id === job.projectId)?.versions.find((x) => x.number === job.version)
+  const p = projects.find((x) => x.id === job.projectId)
+  const all = p ? [...p.versions, ...p.serverOnly] : []
+  // By ID first: numbers change when versions move on top of the server's (design QA B4).
+  const v = job.versionId != null ? all.find((x) => x.id === job.versionId) : job.version == null ? undefined : all.find((x) => x.number === job.version)
   return (
     <>
       {JOB_TYPE_LABEL[job.type]}

@@ -5,10 +5,14 @@ import { toast } from '@/components/ui/toast'
 import { installLines, isActive, type Job, JOB_TYPE_LABEL, type JobType, lockLines, restoreLines, sampleJobs, SANDBOX_INSTALL_ERROR, sandboxDownloadLines, sandboxErrorLines } from '@/data/jobs'
 import { VersionRef } from '@/components/details/VersionRef'
 import { conflictProject1, INITIAL_PROJECTS, ME, newerAfterOlderOciRegistry, newVersionId, olderInstalledOciRegistry, type Project, project1History, type Publication, publicationRef, resolve, tagConflictProject1, tagsDifferManyProject1, tagsDifferProject1, tagsNotPushedProject1, type Version } from '@/data/sample'
-import { type Connection, DEFAULT_CONNECTION, INITIAL_SERVER_PROJECTS, type Principal, type Role, SAM, type ServerProject } from '@/data/server'
+import { type Connection, DEFAULT_CONNECTION, INITIAL_SERVER_PROJECTS, ME_USERNAME, type Principal, type Role, SAM, type ServerProject } from '@/data/server'
 import type { ProjectDraft } from '@/lib/toml'
 
 /** Install runs as two steps in the real env_install job: download, then link. */
+
+/** “1 version”, “2 versions”. */
+const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`
+
 export type Installing = { projectId: string; version: number; step: 1 | 2; jobId: string }
 
 export type Pushing = { projectId: string; upTo: number | null }
@@ -34,7 +38,7 @@ type Store = {
   install: (projectId: string, version: number, opts?: { toast?: boolean }) => string
   uninstall: (projectId: string) => void
   /** Pushes every unpushed version, or only those up to `upTo` (a version's own Push to server). */
-  push: (projectId: string, upTo?: number) => void
+  push: (projectId: string, upTo?: number, created?: string) => void
   pull: (projectId: string) => void
   /** Saves version 1 of a new project and returns its id. `andInstall` starts the install job right away. */
   create: (draft: NewProjectDraft, andInstall: boolean) => string
@@ -167,6 +171,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         log,
         pending: opts.pending ?? [],
         version: opts.version,
+        versionId: opts.version == null ? undefined : current.current.find((p) => p.id === projectId)?.versions.find((v) => v.number === opts.version)?.id,
       }
       jobsRef.current = [job, ...jobsRef.current]
       setJobs(jobsRef.current)
@@ -182,6 +187,19 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       jobsRef.current = jobsRef.current.map((j) =>
         j.status === 'running' && j.pending.length ? { ...j, log: [...j.log, j.pending[0]], pending: j.pending.slice(1) } : j,
       )
+      // A seeded job that's done streaming finishes, and the queued job on the same project runs and finishes (design QA F9).
+      const finished = jobsRef.current.filter((j) => j.status === 'running' && j.autoFinish && j.pending.length === 0)
+      if (finished.length) {
+        const t = Date.now()
+        const projectIds = new Set(finished.map((j) => j.projectId))
+        jobsRef.current = jobsRef.current.map((j) =>
+          finished.includes(j)
+            ? { ...j, status: 'succeeded', endedAt: t }
+            : j.status === 'queued' && projectIds.has(j.projectId)
+              ? { ...j, status: 'succeeded', startedAt: t, endedAt: t + 1000, log: ['Pulling new versions from the server', 'Nothing new on the server', 'Pull finished'] }
+              : j,
+        )
+      }
       setJobs(jobsRef.current)
     }, LOG_LINE_MS)
     return () => window.clearInterval(t)
@@ -275,7 +293,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
             ? [`Cleaning up job artifact: ${p?.path ?? '/home/user/project'}/.pixi/envs`]
             : restoreLines
       updateJob(jobId, (j) => ({ status: 'cancelled', endedAt: j.startedAt ? Date.now() : null, log: [...j.log, ...cleanup], pending: [] }))
-      toast.add({ title: `${JOB_TYPE_LABEL[job.type]} cancelled`, description: p ? `Nothing changed in ${p.name}.` : undefined })
+      toast.add({ title: 'Job cancelled', description: p ? `${JOB_TYPE_LABEL[job.type]} on ${p.name}. Nothing changed.` : JOB_TYPE_LABEL[job.type] })
     },
     [updateJob],
   )
@@ -299,7 +317,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
   /** Pushes take a moment, so the in-sync delight plays when the push finishes, not on click. */
   const push = useCallback(
-    (projectId: string, upTo?: number) => {
+    (projectId: string, upTo?: number, created?: string) => {
       if (pushingRef.current) return
       const job = { projectId, upTo: upTo ?? null }
       pushingRef.current = job
@@ -310,16 +328,27 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         const newest = local.at(-1) ?? 0
         const target = Math.min(upTo ?? newest, newest)
         const sent = local.filter((n) => n > (p?.serverVersion ?? 0) && n <= target)
-        const left = local.filter((n) => n > target)
+        const left = local.filter((n) => n > Math.max(target, p?.serverVersion ?? 0))
         const one = sent.length === 1 ? p?.versions.find((x) => x.number === sent[0]) : undefined
         pushingRef.current = null
         setPushing(null)
         // A push carries this machine's tags, so they're where the server has them now (nebi#731 Tags).
         update(projectId, () => ({ serverVersion: Math.max(target, p?.serverVersion ?? target), serverTags: undefined, tagsDiffer: false, tagsKept: false }))
-        addJob('push', projectId, ['Pushing versions to the server', 'Push finished'], { seconds: 1 })
+        // A push of one version names it (design QA I3); several are named by the job type only.
+        addJob('push', projectId, ['Pushing versions to the server', 'Push finished'], { seconds: 1, version: sent.length === 1 ? sent[0] : undefined })
         if (sent.length === 0) {
           // Only tags changed (Tag 2): the push carries them and no version.
-          toast.add({ title: 'Tags pushed', description: 'This machine and the server are in sync.', type: 'success' })
+          // Design QA B3: only say "in sync" when no version is left to push.
+          toast.add({
+            title: 'Tags pushed',
+            description: left.length ? `${left.length === 1 ? '1 version is' : `${left.length} versions are`} still only on this machine.` : 'This machine and the server are in sync.',
+            type: 'success',
+          })
+          return
+        }
+        if (created) {
+          // Design QA F4: the first push creates the project on the server; say so, with its name there.
+          toast.add({ title: 'Project created on the server', description: `${created} · ${sent.length === 1 ? '1 version' : `${sent.length} versions`}`, type: 'success' })
           return
         }
         toast.add({
@@ -342,6 +371,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const pull = useCallback(
     (projectId: string) => {
       const pulled = find(projectId)?.serverOnly.map((v) => v.number) ?? []
+      const one = pulled.length === 1 ? find(projectId)?.serverOnly[0] : undefined
       update(projectId, (p) => {
         // A pulled version takes over tags like `latest` from older local versions.
         const movedTags = new Set(p.serverOnly.flatMap((v) => v.tags))
@@ -354,8 +384,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         pulled.length === 0
           ? { title: 'No new versions on the server', description: 'This project already has every version.' }
           : {
-              title: pulled.length === 1 ? '1 new version pulled' : `${pulled.length} new versions pulled`,
-              description: 'It’s in the version list. Nothing was installed.',
+              title: pulled.length === 1 ? 'New version pulled' : `${pulled.length} new versions pulled`,
+              description:
+                pulled.length === 1 && one ? <><VersionRef version={one} lead />. Nothing was installed.</> : 'They’re in the version list. Nothing was installed.',
               type: 'success',
             },
       )
@@ -620,16 +651,16 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       if (!p) return
       const v = p.versions.find((x) => x.number === upTo)
       if (serverName !== p.name) update(projectId, () => ({ serverName }))
-      push(projectId, upTo)
+      push(projectId, upTo, serverName)
       setServerProjects((all) => [
         ...all,
         {
           id: `server-${projectId}`,
           name: serverName,
-          owners: ['sam'],
+          owners: [ME_USERNAME],
           role: 'owner',
           versionCount: p.versions.filter((x) => x.number <= upTo).length,
-          latest: { id: v?.id ?? '', description: v?.description ?? '', pushedBy: 'sam', pushedAgo: 'just now' },
+          latest: { id: v?.id ?? '', description: v?.description ?? '', pushedBy: ME_USERNAME, pushedAgo: 'just now' },
           access: [{ principal: SAM, role: 'owner' }],
         },
       ])
@@ -690,14 +721,17 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         const renumber = new Map(mine.map((v, i) => [v.number, moved[i].number]))
         const keepNewest = moved.at(-1)?.number ?? lastServer
         const pushTo = opts.push ? (opts.upTo != null ? renumber.get(opts.upTo) ?? keepNewest : keepNewest) : lastServer
+        // Design QA F5: the job starts with the toast, so the running toast can link to it.
+        const rebaseJob = addJob('rebase', projectId, ['Pulling the server’s versions', `Moving ${plural(n, 'version')} onto the server’s latest`])
         const id = toast.add({
           type: 'loading',
-          title: opts.push ? `Preparing ${n === 1 ? '1 version' : `${n} versions`} to push…` : `Updating your ${n === 1 ? 'version' : `${n} versions`}…`,
+          title: opts.push ? `Preparing ${plural(n, 'version')} to push…` : `Updating your ${n === 1 ? 'version' : `${n} versions`}…`,
           description: opts.push ? 'Then they’re pushed.' : undefined,
           timeout: 0,
+          actionProps: { children: 'View job', onClick: () => navigate(`/jobs/${rebaseJob}`) },
         })
         window.setTimeout(() => {
-          addJob('rebase', projectId, ['Pulling the server’s versions', `Moving ${n} versions onto the server’s latest`, 'Done'], { seconds: 1 })
+          updateJob(rebaseJob, (j) => ({ status: 'succeeded', endedAt: Date.now(), log: [...j.log, 'Done'] }))
           update(projectId, (x) => ({
             versions: withLatest([...shared, ...server, ...moved]),
             serverOnly: [],
@@ -709,19 +743,24 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           }))
           navigate(`/projects/${projectId}?v=${keepNewest}`, { replace: true })
           if (!opts.push) {
-            toast.update(id, { type: 'success', title: `${n === 1 ? 'Your version is' : `Your ${n} versions are`} the latest`, description: 'Push when you’re ready.', timeout: 6000 })
+            toast.update(id, { type: 'success', title: `${n === 1 ? 'Your version is' : `Your ${n} versions are`} the latest`, description: 'Push when you’re ready.', timeout: 6000, actionProps: undefined })
             return
           }
-          toast.update(id, { title: `Pushing ${pushTo - lastServer === 1 ? '1 version' : `${pushTo - lastServer} versions`}…`, description: 'Your versions are now the latest.' })
+          toast.update(id, { title: `Pushing ${plural(pushTo - lastServer, 'version')}…`, description: 'Your versions are now the latest.' })
           window.setTimeout(() => {
             addJob('push', projectId, ['Pushing versions to the server', 'Push finished'], { seconds: 1 })
             update(projectId, () => ({ serverVersion: pushTo }))
             const count = pushTo - lastServer
+            const left = keepNewest - pushTo
             toast.update(id, {
               type: 'success',
-              title: count === 1 ? '1 version pushed' : `${count} versions pushed`,
-              description: pushTo === keepNewest ? 'They’re now the latest on the server.' : 'Your other version is still only on this machine.',
+              title: count === 1 ? 'Version pushed' : `${count} versions pushed`,
+              description:
+                left === 0
+                  ? count === 1 ? 'It’s now the latest on the server.' : 'They’re now the latest on the server.'
+                  : `Your other ${left === 1 ? 'version is' : `${left} versions are`} still only on this machine.`,
               timeout: 6000,
+              actionProps: undefined,
             })
           }, PUSH_MS)
         }, PUSH_MS)
@@ -729,14 +768,16 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       }
 
       const wasInstalled = p.installedVersion != null && p.installedVersion > base
+      const resetJob = addJob('reset_to_server', projectId, [...(wasInstalled ? ['Uninstalling the installed version'] : []), `Deleting ${plural(n, 'unpushed version')}`, 'Pulling the server’s versions'])
       const id = toast.add({
         type: 'loading',
         title: `Deleting your ${n === 1 ? 'version' : `${n} versions`}…`,
         description: wasInstalled ? 'The installed version is uninstalled first.' : undefined,
         timeout: 0,
+        actionProps: { children: 'View job', onClick: () => navigate(`/jobs/${resetJob}`) },
       })
       window.setTimeout(() => {
-        addJob('reset_to_server', projectId, [...(wasInstalled ? ['Uninstalling the installed version'] : []), `Deleting ${n} unpushed versions`, 'Pulling the server’s versions', 'Done'], { seconds: 2 })
+        updateJob(resetJob, (j) => ({ status: 'succeeded', endedAt: Date.now(), log: [...j.log, 'Done'] }))
         update(projectId, (x) => ({
           versions: withLatest([...shared, ...server]),
           serverOnly: [],
@@ -748,13 +789,14 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         navigate(`/projects/${projectId}?v=${lastServer}`, { replace: true })
         toast.update(id, {
           type: 'success',
-          title: n === 1 ? '1 version deleted' : `${n} versions deleted`,
+          title: n === 1 ? 'Version deleted' : `${n} versions deleted`,
           description: wasInstalled ? 'Nothing is installed for this project.' : 'Your list matches the server.',
           timeout: 6000,
+          actionProps: undefined,
         })
       }, PUSH_MS)
     },
-    [update, addJob, navigate],
+    [update, addJob, updateJob, navigate],
   )
 
   const deleteVersion = useCallback(
@@ -763,6 +805,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       const v = p?.versions.find((x) => x.number === version)
       if (!p || !v) return
       const wasInstalled = p.installedVersion === version
+      // Logged before the version goes, so the job can name it. Deleting a version isn't a job (nebi#739 change 10); only the uninstall before it is.
+      if (wasInstalled) addJob('uninstall', projectId, [`Removing installed environment at: ${p.path}/.pixi/envs`, 'Environment uninstalled successfully'], { seconds: 1, version })
       const rest = p.versions.filter((x) => x.number !== version)
       const newest = Math.max(...rest.map((x) => x.number))
       update(projectId, () => ({
@@ -770,10 +814,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         installedVersion: wasInstalled ? null : p.installedVersion,
         size: wasInstalled ? null : p.size,
       }))
-      // Deleting a version isn't a job (nebi#739 change 10); only the uninstall before it is.
-      if (wasInstalled) addJob('uninstall', projectId, [`Removing installed environment at: ${p.path}/.pixi/envs`, 'Environment uninstalled successfully'], { seconds: 1 })
       navigate(`/projects/${projectId}?v=${newest}`, { replace: true })
-      toast.add({ title: 'Version deleted', description: <><VersionRef version={v} lead />{wasInstalled ? '. It was uninstalled first. Nothing is installed for this project.' : '.'}</> })
+      toast.add({ title: 'Version deleted', type: 'success', description: <><VersionRef version={v} lead />{wasInstalled ? '. It was uninstalled first. Nothing is installed for this project.' : '.'}</> })
     },
     [update, addJob, navigate],
   )
@@ -873,7 +915,7 @@ export function useStore() {
 /** For buttons whose screens are designed in Figma but not built here yet. */
 export function notBuilt(feature: string) {
   toast.add({
-    title: `${feature} isn't in the prototype yet`,
+    title: `${feature} isn’t in the prototype yet`,
     description: 'It is designed in Figma but not built here.',
     type: 'info',
   })
