@@ -67,7 +67,7 @@ export default function Jobs() {
           <h1 className="font-bold text-3xl text-foreground">Jobs</h1>
           <p className="text-base text-muted-foreground">Background tasks running on this machine</p>
         </div>
-        <Button variant="outline" onClick={refresh} disabled={refreshing}>
+        <Button variant="secondary" onClick={refresh} disabled={refreshing}>
           <RefreshCw className={cn(refreshing && 'motion-safe:animate-spin')} />
           Refresh
         </Button>
