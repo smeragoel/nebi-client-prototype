@@ -343,11 +343,16 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         return { versions: [...local, ...p.serverOnly], serverOnly: [] }
       })
       addJob('pull', projectId, ['Pulling new versions from the server', 'Pull finished'], { seconds: 1 })
-      toast.add({
-        title: pulled.length === 1 ? '1 new version pulled' : `${pulled.length} new versions pulled`,
-        description: 'It’s in the version list. Nothing was installed.',
-        type: 'success',
-      })
+      // The header's Pull can run when nothing is waiting (Smera, 2026-12-15).
+      toast.add(
+        pulled.length === 0
+          ? { title: 'No new versions on the server', description: 'This project already has every version.' }
+          : {
+              title: pulled.length === 1 ? '1 new version pulled' : `${pulled.length} new versions pulled`,
+              description: 'It’s in the version list. Nothing was installed.',
+              type: 'success',
+            },
+      )
     },
     [update, addJob],
   )
@@ -681,7 +686,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           timeout: 0,
         })
         window.setTimeout(() => {
-          addJob('rebase', projectId, ['Pulling the server’s versions', `Moving ${n} versions onto the server’s latest`, 'Rebase finished'], { seconds: 1 })
+          addJob('rebase', projectId, ['Pulling the server’s versions', `Moving ${n} versions onto the server’s latest`, 'Done'], { seconds: 1 })
           update(projectId, (x) => ({
             versions: withLatest([...shared, ...server, ...moved]),
             serverOnly: [],

@@ -61,8 +61,9 @@ export const JOB_TYPE_LABEL: Record<JobType, string> = {
   server_import: 'Import from server',
   push: 'Push',
   pull: 'Pull',
-  rebase: 'Rebase',
-  reset_to_server: 'Take the server’s versions',
+  // No "rebase" in UI words (Philip, 2026-12-14); named after the choice in the conflict dialog (Smera, 2026-12-15, 05d).
+  rebase: 'Keep my versions',
+  reset_to_server: 'Use the server’s versions',
 }
 
 /** A delete_files job can't be cancelled: stopping it part way would leave a half-removed folder. */
@@ -208,7 +209,7 @@ export function sampleJobs(now = Date.now()): Job[] {
       'Pulling the server’s versions',
       'Moving 1 version onto the server’s latest',
       ' a4c91e2 → 7f3d2b1 “Added scipy for the new solver”',
-      'Rebase finished',
+      'Done',
     ]),
     done('5e8b2f47-0c1a-4d93-b7e6-8f3d5a1c9e02', 'server_import', 'project-pulled-from-server', 'succeeded', 29 * HOUR, 90, [
       'Importing Project_1 from https://nebi.openteams.ai as Project_1_copy',

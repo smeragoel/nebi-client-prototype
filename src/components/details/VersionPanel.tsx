@@ -1,4 +1,4 @@
-import { Check, ChevronDown, CircleCheck, CodeXml, Copy, Download, Ellipsis, GitCompare, Import, Laptop, PackageCheck, PackageX, Plus, RotateCw, Search, Server, SquareArrowUp, Trash2, TriangleAlert, Upload, X } from 'lucide-react'
+import { Check, ChevronDown, CircleCheck, CodeXml, Copy, Download, GitCompare, Import, Laptop, PackageCheck, PackageX, Plus, RotateCw, Search, Server, SquareArrowUp, Trash2, TriangleAlert, Upload, X } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { PersonAvatar } from '@/components/avatar'
@@ -8,7 +8,7 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { CodeBlock, CodeBlockBody } from '@/components/ui/code-block'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuPortal, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuPortal, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Spinner } from '@/components/ui/spinner'
@@ -30,8 +30,8 @@ import { changedTags, isUnpushed, unpushed, versionState } from './sync'
 /**
  * Right panel of project details. Header (chunk 2, Figma 2898:9525): the description is the title, with the tags,
  * Published and Installed beside it; the meta line has the author, date, the 7-character ID with copy, and where the
- * version lives. Toolbar (Smera, 2026-12-13): Push to server (only on a version that isn't pushed), Publish,
- * Install or "Uninstall · size", and ⋯ holding Create new version, Compare versions and Delete.
+ * version lives. Toolbar (Smera, 2026-12-15, no ⋯ menu): Install or "Uninstall · size" first, then Create new version,
+ * Push to server (only on a version that isn't pushed), Compare, Publish, and a red Delete version last.
  */
 export function VersionPanel({
   project,
@@ -81,7 +81,10 @@ export function VersionPanel({
           <VersionMeta project={project} version={v} serverOnly={serverOnly} />
         </div>
 
+        {/* No ⋯ menu (Smera, 2026-12-15, Figma 3506:29690): the install action first, as the primary one, then by how
+            often each is used, with Delete version (red) at the far end. Every button hugs its label. */}
         <div className="flex flex-wrap items-center gap-2" role="toolbar" aria-label="Version actions">
+          <InstallAction project={project} version={v} serverOnly={serverOnly} />
           {!serverOnly && (
             <Button
               variant="secondary"
@@ -94,14 +97,22 @@ export function VersionPanel({
             </Button>
           )}
           <PushAction project={project} version={v} serverOnly={serverOnly} onConflict={onConflict} onTagsDiffer={onTagsDiffer} />
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={() => (serverOnly ? notBuilt('Compare with a version that isn’t downloaded') : navigate(`/projects/${project.id}/compare?from=${v.number}`))}
+            data-tour="compare"
+          >
+            <GitCompare />
+            Compare
+          </Button>
           {!serverOnly && (
             <Button variant="secondary" size="sm" onClick={() => setPublishOpen(true)} data-tour="publish">
               <Upload />
               Publish
             </Button>
           )}
-          <InstallAction project={project} version={v} serverOnly={serverOnly} />
-          <MoreActions project={project} version={v} serverOnly={serverOnly} />
+          <DeleteAction project={project} version={v} serverOnly={serverOnly} />
         </div>
 
         <InstallAlert project={project} version={v} />
@@ -319,59 +330,48 @@ function InstallAction({ project, version: v, serverOnly }: { project: Project; 
 }
 
 /**
- * ⋯ More actions: Compare versions, then Delete (Create new version is back in the toolbar, first; Smera 2026-12-14). Only the newest version
- * that isn't pushed can be deleted (nebi#731); an installed one reads "Uninstall and delete" and is uninstalled first.
+ * Delete version (Figma 04 Delete 3374:24464; Smera 2026-12-15): a red button at the end of the toolbar. Only the
+ * newest version that isn't pushed can be deleted (nebi#731); otherwise it's disabled with the reason in a tooltip.
+ * An installed one reads "Uninstall and delete version" and is uninstalled first.
  */
-function MoreActions({ project, version: v, serverOnly }: { project: Project; version: Version; serverOnly: boolean }) {
-  const navigate = useNavigate()
+function DeleteAction({ project, version: v, serverOnly }: { project: Project; version: Version; serverOnly: boolean }) {
   const [deleteOpen, setDeleteOpen] = useState(false)
   const installed = project.installedVersion === v.number
   const local = project.versions
   const isHead = !serverOnly && v.number === Math.max(...local.map((x) => x.number))
-  const onServer = !serverOnly && !isUnpushed(project, v) && project.serverVersion != null
-  const reason = serverOnly
-    ? 'Not downloaded'
+  const onServer = serverOnly || (!isUnpushed(project, v) && project.serverVersion != null)
+  const reason = onServer
+    ? 'Versions on the server can’t be deleted.'
     : local.length === 1
-      ? 'A project needs at least one version'
-      : onServer
-        ? 'On the server, so it can’t be deleted'
-        : !isHead
-          ? 'Delete the newer versions first'
-          : null
+      ? 'A project needs at least one version.'
+      : !isHead
+        ? 'Delete the newer versions first.'
+        : null
+  const label = (
+    <>
+      <Trash2 />
+      {installed && !reason ? 'Uninstall and delete version' : 'Delete version'}
+    </>
+  )
 
+  if (reason) {
+    // A disabled button gets no pointer events, so the tooltip hangs on a focusable wrapper.
+    return (
+      <Tooltip>
+        <TooltipTrigger render={<span tabIndex={0} className="inline-flex rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring" />}>
+          <Button variant="destructive" size="sm" disabled data-tour="delete-version">
+            {label}
+          </Button>
+        </TooltipTrigger>
+        <TooltipContent className="max-w-80">{reason}</TooltipContent>
+      </Tooltip>
+    )
+  }
   return (
     <>
-      <DropdownMenu>
-        <Tooltip>
-          <TooltipTrigger render={<DropdownMenuTrigger variant="secondary" className="size-7 px-0" aria-label="More actions" data-tour="more-actions" />}>
-            <Ellipsis />
-          </TooltipTrigger>
-          <TooltipContent>More actions</TooltipContent>
-        </Tooltip>
-        <DropdownMenuPortal>
-          <DropdownMenuContent align="end" className="min-w-56">
-            <DropdownMenuItem onClick={() => (serverOnly ? notBuilt('Compare with a version that isn’t downloaded') : navigate(`/projects/${project.id}/compare?from=${v.number}`))}>
-              <GitCompare />
-              Compare versions
-            </DropdownMenuItem>
-            <DropdownMenuSeparator />
-            {reason ? (
-              <DropdownMenuItem disabled className="flex-col items-start gap-0.5">
-                <span className="flex items-center gap-2">
-                  <Trash2 className="size-4" />
-                  Delete version
-                </span>
-                <span className="pl-6 text-xs">{reason}</span>
-              </DropdownMenuItem>
-            ) : (
-              <DropdownMenuItem variant="destructive" onClick={() => setDeleteOpen(true)}>
-                <Trash2 />
-                {installed ? 'Uninstall and delete' : 'Delete version'}
-              </DropdownMenuItem>
-            )}
-          </DropdownMenuContent>
-        </DropdownMenuPortal>
-      </DropdownMenu>
+      <Button variant="destructive" size="sm" onClick={() => setDeleteOpen(true)} data-tour="delete-version">
+        {label}
+      </Button>
       <DeleteVersionDialog project={project} version={v} open={deleteOpen} onOpenChange={setDeleteOpen} />
     </>
   )

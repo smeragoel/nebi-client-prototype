@@ -1,4 +1,4 @@
-import { Copy, Share2, TriangleAlert, Unlink } from 'lucide-react'
+import { ArrowDownToLine, Copy, Share2, Trash2, TriangleAlert, Unlink } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { Link, useParams, useSearchParams } from 'react-router-dom'
 import { ConflictDialog, TagsDifferDialog } from '@/components/details/SyncDialogs'
@@ -103,6 +103,25 @@ export default function ProjectDetails() {
             )}
           </div>
           <div className="flex items-center gap-2">
+          {/* Pull is a project action, first in the header (nebi#739 Q10 A; Smera, 2026-12-15, Figma 3506:29690): only on a
+              linked project. While split nothing is pulled (nebi#731), so it stays in place, disabled, with the reason. */}
+          {project.serverVersion != null &&
+            (project.split ? (
+              <Tooltip>
+                <TooltipTrigger render={<span tabIndex={0} className="inline-flex rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring" />}>
+                  <Button variant="secondary" size="sm" disabled>
+                    <ArrowDownToLine />
+                    Pull
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent className="max-w-80">Nothing is pulled while your versions differ from the server. Choose what to do with them first.</TooltipContent>
+              </Tooltip>
+            ) : (
+              <Button variant="secondary" size="sm" onClick={() => pull(project.id)}>
+                <ArrowDownToLine />
+                Pull
+              </Button>
+            ))}
           {/* Project-level, left of Share (Smera, 2026-12-14): only on a project linked to a server project. */}
           {project.serverVersion != null && (
             <Button variant="secondary" size="sm" onClick={() => setUnlinking(true)}>
@@ -119,6 +138,12 @@ export default function ProjectDetails() {
           >
             <Share2 />
             Share
+          </Button>
+          {/* "Delete project", not "Delete", so it can't be mistaken for Delete version below (Smera, 2026-12-15).
+              The delete flow itself isn't designed yet. */}
+          <Button variant="destructive" size="sm" onClick={() => notBuilt('Delete project')}>
+            <Trash2 />
+            Delete project
           </Button>
           </div>
         </div>
