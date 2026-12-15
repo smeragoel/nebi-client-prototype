@@ -2,6 +2,7 @@ import { Menu } from '@base-ui/react/menu'
 import { ChevronDown, RefreshCw, TriangleAlert } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
+import { DisabledReason } from '@/components/DisabledReason'
 import { ConnectDialog, type ConnectStep, DisconnectDialog } from '@/components/server/ConnectionDialog'
 import { ImportDialog, type ImportKind } from '@/components/server/ImportDialog'
 import { ServerProjectsTable } from '@/components/server/ServerProjectsTable'
@@ -206,9 +207,12 @@ function RowActions({ project: p, onOpen }: { project: ServerProject; onOpen: (o
           </DropdownMenuPortal>
         </Menu.Root>
       ) : (
-        <Button variant="outline" onClick={() => onOpen({ kind: 'import', project: p, how: 'import-install' })} disabled={blocked}>
-          Import and install
-        </Button>
+        // Design QA B2: while the sign-in has expired, say why Import and install is off.
+        <DisabledReason reason={expired ? 'Sign in again to import projects.' : null}>
+          <Button variant="outline" onClick={() => onOpen({ kind: 'import', project: p, how: 'import-install' })} disabled={blocked}>
+            Import and install
+          </Button>
+        </DisabledReason>
       )}
       <ButtonGroupSeparator />
       <Menu.Root>

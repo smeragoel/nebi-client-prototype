@@ -1,12 +1,12 @@
-import { ArrowDown, ArrowUp, Ellipsis, RefreshCw, Search } from 'lucide-react'
+import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, RefreshCw, Search } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { FilterMenu, JobName, JobStatusBadge, useNow } from '@/components/jobs/job-parts'
 import { Button } from '@/components/ui/button'
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuPortal, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Input } from '@/components/ui/input'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
-import { isActive, isCancellable, type Job, JOB_STATUS_LABEL, JOB_TYPE_LABEL, type JobStatus, type JobType, jobDuration, relativeTime } from '@/data/jobs'
+import { type Job, JOB_STATUS_LABEL, JOB_TYPE_LABEL, type JobStatus, type JobType, jobDuration, relativeTime } from '@/data/jobs'
 import { cn } from '@/lib/utils'
 import { useStore } from '@/state/store'
 
@@ -27,6 +27,9 @@ export default function Jobs() {
   const [project, setProject] = useState('all')
   const [newestFirst, setNewestFirst] = useState(true)
   const [refreshing, setRefreshing] = useState(false)
+  // Pagination as in Figma 05a 2399:7084 (design QA X7).
+  const [perPage, setPerPage] = useState(25)
+  const [page, setPage] = useState(0)
 
   const nameOf = (id: string) => projects.find((p) => p.id === id)?.name ?? id
   const projectOptions = projects.map((p) => ({ value: p.id, label: p.name }))
@@ -102,16 +105,15 @@ export default function Jobs() {
               {newestFirst ? <ArrowDown className="size-3.5" aria-hidden /> : <ArrowUp className="size-3.5" aria-hidden />}
             </TableHead>
             <TableHead className="w-[160px]">Duration</TableHead>
-            <TableHead className="w-[74px]">Actions</TableHead>
           </TableRow>
         </TableHeader>
         <TableBody>
-          {rows.map((j) => (
+          {rows.slice(page * perPage, (page + 1) * perPage).map((j) => (
             <JobRow key={j.id} job={j} projectName={nameOf(j.projectId)} now={now} />
           ))}
           {rows.length === 0 && (
             <TableRow>
-              <TableCell colSpan={6} className="h-24 text-center text-muted-foreground">
+              <TableCell colSpan={5} className="h-24 text-center text-muted-foreground">
                 {filtered ? (
                   <>
                     No jobs match these filters.{' '}
@@ -127,12 +129,13 @@ export default function Jobs() {
           )}
         </TableBody>
       </Table>
+      <Pager total={rows.length} page={Math.min(page, Math.max(0, Math.ceil(rows.length / perPage) - 1))} perPage={perPage} onPage={setPage} onPerPage={(n) => { setPerPage(n); setPage(0) }} />
     </main>
   )
 }
 
 function JobRow({ job: j, projectName, now }: { job: Job; projectName: string; now: number }) {
-  const { cancelJob, projects } = useStore()
+  const { projects } = useStore()
   const navigate = useNavigate()
   const exists = projects.some((p) => p.id === j.projectId)
   const to = `/jobs/${j.id}`
@@ -167,21 +170,47 @@ function JobRow({ job: j, projectName, now }: { job: Job; projectName: string; n
       </TableCell>
       <TableCell className="h-10 py-2">{relativeTime(j.startedAt ?? j.createdAt, now)}</TableCell>
       <TableCell className="h-10 py-2 tabular-nums">{jobDuration(j, now) ?? '—'}</TableCell>
-      <TableCell className="h-10 py-1">
-        <DropdownMenu>
-          <DropdownMenuTrigger variant="ghost" className="size-7 px-0" aria-label={`Actions for ${JOB_TYPE_LABEL[j.type]} on ${projectName}`}>
-            <Ellipsis />
-          </DropdownMenuTrigger>
-          <DropdownMenuPortal>
-            <DropdownMenuContent align="end" className="min-w-40">
-              <DropdownMenuItem disabled={!exists} onClick={() => navigate(`/projects/${j.projectId}`)}>
-                View project
-              </DropdownMenuItem>
-              {isActive(j) && isCancellable(j) && <DropdownMenuItem onClick={() => cancelJob(j.id)}>Cancel job</DropdownMenuItem>}
-            </DropdownMenuContent>
-          </DropdownMenuPortal>
-        </DropdownMenu>
-      </TableCell>
     </TableRow>
+  )
+}
+
+/** Rows per page and page buttons (Figma 05a 2399:7084). No Actions column: Cancel job is on the job's page (Smera, 15 Dec). */
+function Pager({ total, page, perPage, onPage, onPerPage }: { total: number; page: number; perPage: number; onPage: (n: number) => void; onPerPage: (n: number) => void }) {
+  const pages = Math.max(1, Math.ceil(total / perPage))
+  return (
+    <div className="flex items-center justify-end gap-6 text-sm">
+      <label className="flex items-center gap-2">
+        <span className="text-muted-foreground text-xs">Rows per page</span>
+        <Select value={perPage} onValueChange={(n) => n != null && onPerPage(n)}>
+          <SelectTrigger className="w-20" aria-label="Rows per page">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            {[10, 25, 50].map((n) => (
+              <SelectItem key={n} value={n}>
+                {n}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      </label>
+      <span className="font-medium tabular-nums">
+        Page {page + 1} of {pages}
+      </span>
+      <div className="flex items-center gap-1">
+        <Button variant="outline" size="icon-sm" aria-label="First page" disabled={page === 0} onClick={() => onPage(0)}>
+          <ChevronsLeft />
+        </Button>
+        <Button variant="outline" size="icon-sm" aria-label="Previous page" disabled={page === 0} onClick={() => onPage(page - 1)}>
+          <ChevronLeft />
+        </Button>
+        <Button variant="outline" size="icon-sm" aria-label="Next page" disabled={page >= pages - 1} onClick={() => onPage(page + 1)}>
+          <ChevronRight />
+        </Button>
+        <Button variant="outline" size="icon-sm" aria-label="Last page" disabled={page >= pages - 1} onClick={() => onPage(pages - 1)}>
+          <ChevronsRight />
+        </Button>
+      </div>
+    </div>
   )
 }

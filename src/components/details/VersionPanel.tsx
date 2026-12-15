@@ -25,7 +25,8 @@ import { EditTags } from './EditTags'
 import { DeleteVersionDialog } from './SyncDialogs'
 import { TagBadge } from './TagBadge'
 import { VersionRef, VersionTitle } from './VersionRef'
-import { changedTags, isUnpushed, unpushed, versionState } from './sync'
+import { changedTags, isUnpushed, railVersions, unpushed, versionState } from './sync'
+import { DisabledReason } from '@/components/DisabledReason'
 
 /**
  * Right panel of project details. Header (chunk 2, Figma 2898:9525): the description is the title, with the tags,
@@ -97,15 +98,19 @@ export function VersionPanel({
             </Button>
           )}
           <PushAction project={project} version={v} serverOnly={serverOnly} onConflict={onConflict} onTagsDiffer={onTagsDiffer} />
-          <Button
-            variant="secondary"
-            size="sm"
-            onClick={() => (serverOnly ? notBuilt('Compare with a version that isn’t downloaded') : navigate(`/projects/${project.id}/compare?from=${v.number}`))}
-            data-tour="compare"
-          >
-            <GitCompare />
-            Compare
-          </Button>
+          {/* One version has nothing to compare with (design QA F3). */}
+          <DisabledReason reason={railVersions(project).length < 2 ? 'There’s only one version.' : null}>
+            <Button
+              variant="secondary"
+              size="sm"
+              disabled={railVersions(project).length < 2}
+              onClick={() => (serverOnly ? notBuilt('Compare with a version that isn’t downloaded') : navigate(`/projects/${project.id}/compare?from=${v.number}`))}
+              data-tour="compare"
+            >
+              <GitCompare />
+              Compare
+            </Button>
+          </DisabledReason>
           {!serverOnly && (
             <Button variant="secondary" size="sm" onClick={() => setPublishOpen(true)} data-tour="publish">
               <Upload />
@@ -281,13 +286,15 @@ function PushAction({
 /* ------------------------------------------------------------------ */
 
 function InstallAction({ project, version: v, serverOnly }: { project: Project; version: Version; serverOnly: boolean }) {
-  const { installing, install } = useStore()
+  const { installing, install, jobs } = useStore()
   const [uninstallOpen, setUninstallOpen] = useState(false)
   const isInstalling = installing?.projectId === project.id && installing.version === v.number
   const other = project.versions.find((x) => x.number === project.installedVersion)
 
   // Not downloaded yet: listed from the server, nothing to install (nebi#739 Q10).
   if (serverOnly) return null
+  // Its install failed: the alert's Try again is the one install action (design QA P3, Smera 15 Dec).
+  if (!isInstalling && failedInstall(jobs, project.id)?.version === v.number && other?.number !== v.number) return null
 
   if (other?.number === v.number) {
     return (

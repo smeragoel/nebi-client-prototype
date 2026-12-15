@@ -1,6 +1,7 @@
 import { ArrowDownToLine, Copy, Share2, Trash2, TriangleAlert, Unlink } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { Link, useParams, useSearchParams } from 'react-router-dom'
+import { DisabledReason } from '@/components/DisabledReason'
 import { ConflictDialog, TagsDifferDialog } from '@/components/details/SyncDialogs'
 import { VersionPanel } from '@/components/details/VersionPanel'
 import { VersionRail } from '@/components/details/VersionRail'
@@ -38,6 +39,15 @@ export default function ProjectDetails() {
     loadScenario(scenario)
     setParams({}, { replace: true })
   }, [scenario, loadScenario, setParams])
+
+  // Back from Compare (design QA F1): reopen the decision dialog it was opened from.
+  const choose = params.get('choose')
+  const choosePush = params.get('push')
+  useEffect(() => {
+    if (!choose) return
+    setConflict({ push: choosePush ? { upTo: Number(choosePush) } : null })
+    setParams({}, { replace: true })
+  }, [choose, choosePush, setParams])
 
   // New server versions are pulled automatically while the app runs (nebi#739 change 9), never while split (nebi#731).
   const waiting = project != null && project.serverOnly.length > 0 && !project.split
@@ -117,7 +127,8 @@ export default function ProjectDetails() {
                 <TooltipContent className="max-w-80">Nothing is pulled while your versions differ from the server. Choose what to do with them first.</TooltipContent>
               </Tooltip>
             ) : (
-              <Button variant="secondary" size="sm" onClick={() => pull(project.id)}>
+              // Pull settles tags that differ (14 Dec review): it opens the Tags differ dialog with Use the server's chosen.
+              <Button variant="secondary" size="sm" onClick={() => (project.tagsDiffer ? setTagsDiffer({ push: null }) : pull(project.id))}>
                 <ArrowDownToLine />
                 Pull
               </Button>
@@ -130,15 +141,13 @@ export default function ProjectDetails() {
             </Button>
           )}
           {/* The tour's Share step only runs when there's a server copy to share. */}
-          <Button
-            variant="secondary"
-            size="sm"
-            data-tour={serverProject ? 'share' : undefined}
-            onClick={() => (serverProject ? setSharing(true) : notBuilt('Share'))}
-          >
-            <Share2 />
-            Share
-          </Button>
+          {/* A project that isn't on the server has nothing to share yet (design QA F6). */}
+          <DisabledReason reason={serverProject ? null : 'Push this project to the server to share it.'}>
+            <Button variant="secondary" size="sm" data-tour={serverProject ? 'share' : undefined} disabled={!serverProject} onClick={() => setSharing(true)}>
+              <Share2 />
+              Share
+            </Button>
+          </DisabledReason>
           {/* "Delete project", not "Delete", so it can't be mistaken for Delete version below (Smera, 2026-12-15).
               The delete flow itself isn't designed yet. */}
           <Button variant="destructive" size="sm" onClick={() => notBuilt('Delete project')}>
@@ -148,7 +157,9 @@ export default function ProjectDetails() {
           </div>
         </div>
         <div className="flex items-center gap-1.5 text-muted-foreground text-sm">
-          {project.path}
+          {/* "Path" label as in Figma 01d (design QA X5). */}
+          <span>Path</span>
+          <span className="text-foreground">{project.path}</span>
           <Tooltip>
             <TooltipTrigger render={<Button variant="ghost" size="icon-xs" onClick={copyPath} aria-label="Copy path" />}>
               <Copy />

@@ -83,7 +83,7 @@ export function ConnectDialog({
           <form onSubmit={submit} className="grid gap-4" noValidate>
             <DialogHeader>
               <DialogTitle>Connect server</DialogTitle>
-              <DialogDescription>You can connect to one server at a time. If it needs a sign-in, your browser opens next.</DialogDescription>
+              <DialogDescription>You can connect to one server at a time. Your browser opens next to sign in.</DialogDescription>
             </DialogHeader>
             <FormField label="Server URL" error={error}>
               <Input
@@ -230,7 +230,8 @@ function SignIn({
           </TabsTab>
         </TabsList>
 
-        <TabsPanel value="browser" className="grid gap-4">
+        {/* Both tabs share a minimum height so the dialog doesn't jump when switching (design QA P5). */}
+        <TabsPanel value="browser" className="grid min-h-36 content-start gap-4">
           <p className="text-foreground text-sm">Enter this code on the sign-in page in your browser.</p>
           <div className="flex items-center justify-center rounded-md bg-muted px-4 py-3">
             <span className="font-semibold text-2xl text-foreground tracking-[0.15em]" aria-label={`Code ${code.split('').join(' ')}`}>
@@ -243,7 +244,7 @@ function SignIn({
           </p>
         </TabsPanel>
 
-        <TabsPanel value="token" className="grid gap-4">
+        <TabsPanel value="token" className="grid min-h-36 content-start gap-4">
           <p className="text-foreground text-sm">Paste an API token from your organization’s sign-in provider.</p>
           <FormField label="API token" description="Tokens expire quickly." error={error}>
             <div className="relative">

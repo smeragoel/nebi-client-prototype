@@ -14,20 +14,42 @@ type Tour = {
 
 const TourContext = createContext<Tour | null>(null)
 
+const SEEN_KEY = 'nebi-prototype:tour-seen'
+
+function readSeen() {
+  try {
+    return window.localStorage.getItem(SEEN_KEY) === '1'
+  } catch {
+    return false
+  }
+}
+
+function writeSeen() {
+  try {
+    window.localStorage.setItem(SEEN_KEY, '1')
+  } catch {
+    // Private mode or blocked storage: the prompt just comes back next time.
+  }
+}
+
 /**
- * Onboarding tour state (UX review `06` 3245:15707). Kept in memory like the rest of the prototype,
- * so a reload brings the first-visit prompt back.
+ * Onboarding tour state (UX review `06` 3245:15707). The first-visit prompt shows once per browser (29 Oct decision,
+ * design QA F8): "seen" is remembered in localStorage. Help → Take the tour still restarts it.
  */
 export function TourProvider({ children }: { children: ReactNode }) {
   const [active, setActive] = useState(false)
-  const [seen, setSeen] = useState(false)
+  const [seen, setSeen] = useState(readSeen)
 
   const start = useCallback(() => setActive(true), [])
   const stop = useCallback(() => {
     setActive(false)
     setSeen(true)
+    writeSeen()
   }, [])
-  const dismissPrompt = useCallback(() => setSeen(true), [])
+  const dismissPrompt = useCallback(() => {
+    setSeen(true)
+    writeSeen()
+  }, [])
 
   const value = useMemo(() => ({ active, seen, start, stop, dismissPrompt }), [active, seen, start, stop, dismissPrompt])
   return <TourContext.Provider value={value}>{children}</TourContext.Provider>

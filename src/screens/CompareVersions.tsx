@@ -65,7 +65,11 @@ export default function CompareVersions() {
     next.set('to', String(key === 'to' ? n : compare.number))
     setParams(next, { replace: true })
   }
-  const exit = () => navigate(`/projects/${project.id}${params.get('from') ? `?v=${params.get('from')}` : ''}`)
+  // Opened from the conflict dialog (design QA F1): go back to the decision, not just the project page.
+  const exit = () =>
+    params.get('back') === 'choose'
+      ? navigate(`/projects/${project.id}?choose=1${params.get('push') ? `&push=${params.get('push')}` : ''}`)
+      : navigate(`/projects/${project.id}${params.get('from') ? `?v=${params.get('from')}` : ''}`)
 
   // While split, the server's latest is its newest version this machine hasn't downloaded (nebi#731).
   const serverLatest = project.split && project.serverOnly.length ? Math.max(...project.serverOnly.map((v) => v.number)) : project.serverVersion
@@ -79,7 +83,8 @@ export default function CompareVersions() {
       project.installedVersion === n && 'installed',
       serverLatest === n && 'latest on server',
       v?.state === 'server-only' && 'not downloaded',
-      v?.state === 'not-pushed' && 'not pushed',
+      // Only on a project that's on a server; the rail shows no marker otherwise (design QA I10).
+      project.serverVersion != null && v?.state === 'not-pushed' && 'not pushed',
     ].filter(Boolean)
     return notes.length ? `${name} · ${notes.join(', ')}` : name
   }
@@ -251,11 +256,14 @@ function diff(base: Version, compare: Version): DiffRow[] {
     const was = b.get(name)
     const now = c.get(name)
     const change: Change = !was ? 'added' : !now ? 'removed' : was.version !== now.version || was.constraint !== now.constraint ? 'changed' : 'same'
+    // When only the constraint changed, the resolved versions match: show the constraint too, or the row looks unchanged (design QA B1).
+    const showConstraint = !!was && !!now && was.constraint !== now.constraint
+    const text = (x: { constraint: string; version: string }) => (showConstraint ? `${x.constraint} · ${x.version}` : x.version)
     return {
       name,
       change,
-      base: was ? { line: ++bLine, name, version: was.version } : null,
-      compare: now ? { line: ++cLine, name, version: now.version } : null,
+      base: was ? { line: ++bLine, name, version: text(was) } : null,
+      compare: now ? { line: ++cLine, name, version: text(now) } : null,
     }
   })
 }

@@ -1,4 +1,4 @@
-import { Check, ChevronDown, ChevronsLeft, ChevronsRight, PackageCheck, Search, TriangleAlert } from 'lucide-react'
+import { Check, ChevronsLeft, ChevronsRight, PackageCheck, Search, TriangleAlert } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { PersonAvatar } from '@/components/avatar'
 import { Alert, AlertAction, AlertDescription, AlertTitle } from '@/components/ui/alert'
@@ -7,9 +7,9 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Spinner } from '@/components/ui/spinner'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
-import { type Project, shortWhen, type Version, versionName } from '@/data/sample'
+import { ME, type Project, shortWhen, type Version, versionName } from '@/data/sample'
 import { cn } from '@/lib/utils'
-import { notBuilt, useStore } from '@/state/store'
+import { useStore } from '@/state/store'
 import { VersionTitle } from './VersionRef'
 import { TagBadge } from './TagBadge'
 import { type Gutter, gutters, type RailVersion, railVersions, showTagsBanner } from './sync'
@@ -171,10 +171,7 @@ export function VersionRail({
               className="pl-9"
             />
           </div>
-          <Button variant="outline" onClick={() => notBuilt('Version filters')}>
-            Filters
-            <ChevronDown />
-          </Button>
+          {/* No Filters button: not in Figma and not designed yet (design QA X6, Smera 15 Dec). */}
         </div>
       </div>
 
@@ -269,9 +266,11 @@ function VersionRow({
     return () => window.clearTimeout(t)
   }, [fresh])
 
-  // Up to two tags on the row (Figma Row "Show second tag"); every tag shows in the version header.
-  const shown = v.tags.slice(0, 2)
-  const moreTags = v.tags.slice(2)
+  // Two badges at most after the description, so it keeps room (design QA P2, Smera 15 Dec): with Installed showing,
+  // one tag and "+N"; otherwise two tags and "+N". Every tag shows in the version header.
+  const room = installed || isInstalling ? 1 : 2
+  const shown = v.tags.length <= room ? v.tags : v.tags.slice(0, Math.max(1, room - 1))
+  const moreTags = v.tags.slice(shown.length)
 
   return (
     <button
@@ -300,7 +299,16 @@ function VersionRow({
             className="max-w-24 shrink-0"
           />
         ))}
-        {moreTags.length > 0 && <span className="sr-only">and {moreTags.length} more tags</span>}
+        {moreTags.length > 0 && (
+          <Tooltip>
+            <TooltipTrigger render={<span className="shrink-0" />}>
+              <Badge variant="outline" aria-label={`${moreTags.length} more tags: ${moreTags.join(', ')}`}>
+                +{moreTags.length}
+              </Badge>
+            </TooltipTrigger>
+            <TooltipContent className="max-w-80">Tags: {v.tags.join(', ')}</TooltipContent>
+          </Tooltip>
+        )}
         {isInstalling ? (
           <Badge className="border-transparent bg-info px-1.5 text-info-foreground">
             <Spinner size="xs" className="size-3" />
@@ -318,7 +326,7 @@ function VersionRow({
       <span className="flex min-w-0 items-center gap-1.5">
         <PersonAvatar person={v.author} focusable={false} />
         <span className="min-w-0 flex-1 truncate text-muted-foreground text-xs leading-4">
-          {v.author.name === 'Sam Garcia' ? 'You' : v.author.name} · {shortWhen(v)}
+          {v.author.name === ME.name ? 'You' : v.author.name} · {shortWhen(v)}
           {marker && ` · ${marker}`}
         </span>
         {published && (

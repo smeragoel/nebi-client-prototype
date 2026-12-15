@@ -4,7 +4,7 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group'
-import { type Project, shortWhen, type Version } from '@/data/sample'
+import { ME, type Project, shortWhen, type Version } from '@/data/sample'
 import { cn } from '@/lib/utils'
 import { useStore } from '@/state/store'
 import { VersionTitle } from './VersionRef'
@@ -17,7 +17,7 @@ import { changedTags, isUnpushed, localTagOn, serverTagOn, unpushed } from './sy
  */
 
 function who(v: Version) {
-  return v.author.name === 'Sam Garcia' ? 'You' : v.author.name
+  return v.author.name === ME.name ? 'You' : v.author.name
 }
 
 /**
@@ -56,10 +56,10 @@ export function VersionBox({ version }: { version: Version }) {
 
 /** Opened from a refused push or from the out-of-sync banner's Choose (screen 3 3372:21947, Dialog variants 3373:22853). */
 export function ConflictDialog({
-  project,
+  project: liveProject,
   open,
   onOpenChange,
-  push,
+  push: livePush,
 }: {
   project: Project
   open: boolean
@@ -67,6 +67,9 @@ export function ConflictDialog({
   /** Set when a push was refused: the version that was being pushed. Unset when opened from the banner. */
   push?: { upTo: number } | null
 }) {
+  // While it fades out, keep showing what was chosen from (design QA P1): the project changes underneath.
+  const project = useFrozenWhileClosed(open, liveProject)
+  const push = useFrozenWhileClosed(open, livePush)
   const { resolveSplit } = useStore()
   const navigate = useNavigate()
   const [choice, setChoice] = useState<'keep' | 'server'>('keep')
@@ -80,7 +83,8 @@ export function ConflictDialog({
     const ours = mine.at(-1)
     if (!theirs || !ours) return
     onOpenChange(false)
-    navigate(`/projects/${project.id}/compare?from=${ours.number}&base=${theirs.number}&to=${ours.number}`)
+    // Design QA F1: `back=choose` brings Exit Compare back to this dialog.
+    navigate(`/projects/${project.id}/compare?from=${ours.number}&base=${theirs.number}&to=${ours.number}&back=choose${push ? `&push=${push.upTo}` : ''}`)
   }
   const installedIsMine = mine.some((v) => v.number === project.installedVersion)
   const newestMine = mine.at(-1)
@@ -178,10 +182,10 @@ function TagSide({ label, version, note }: { label: string; version: Version | n
  * keeps the tags here and the next push asks again. Use the server's is the manual pull (14 Dec review).
  */
 export function TagsDifferDialog({
-  project,
+  project: liveProject,
   open,
   onOpenChange,
-  push,
+  push: livePush,
 }: {
   project: Project
   open: boolean
@@ -189,6 +193,8 @@ export function TagsDifferDialog({
   /** Set when a push was refused: the version that was being pushed. Unset when opened from the banner. */
   push?: { upTo: number } | null
 }) {
+  const project = useFrozenWhileClosed(open, liveProject)
+  const push = useFrozenWhileClosed(open, livePush)
   const { resolveTags } = useStore()
   const [choice, setChoice] = useState<'keep' | 'server'>(push ? 'keep' : 'server')
   // Each opening starts on the choice that fits where it came from.
@@ -306,4 +312,11 @@ export function DeleteVersionDialog({
       </DialogContent>
     </Dialog>
   )
+}
+
+/** The last value seen while `open`, so a closing dialog doesn't re-render with changed data during its exit animation. */
+function useFrozenWhileClosed<T>(open: boolean, value: T): T {
+  const [last, setLast] = useState(value)
+  if (open && last !== value) setLast(value)
+  return open ? value : last
 }
