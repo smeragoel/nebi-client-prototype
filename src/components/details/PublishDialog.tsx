@@ -5,6 +5,7 @@ import { Input } from '@/components/ui/input'
 import { Switch } from '@/components/ui/switch'
 import { defaultPublication, type Project, type Publication, publicationRef, REGISTRIES, type Version } from '@/data/sample'
 import { useStore } from '@/state/store'
+import { VersionBox } from './SyncDialogs'
 
 type Row = { on: boolean; publication: Publication; published: boolean }
 
@@ -62,6 +63,8 @@ export function PublishDialog({
         <DialogHeader>
           <DialogTitle>Publish this version</DialogTitle>
         </DialogHeader>
+        {/* The version as a row under the generic title, like Delete and Uninstall (design QA I11). */}
+        <VersionBox version={v} />
 
         <ul className="flex flex-col divide-y divide-border">
           {REGISTRIES.map((r) => {
@@ -153,7 +156,7 @@ function RefEditor({
           spellCheck={false}
         />
       </div>
-      {!match && <p className="text-destructive-foreground text-xs">Use repository:tag, e.g. nebari/project_1:5.</p>}
+      {!match && <p className="text-destructive-foreground text-xs">Use repository:tag, e.g. nebari/project_1:7f3d2b1.</p>}
     </div>
   )
 }

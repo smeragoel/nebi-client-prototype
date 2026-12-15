@@ -42,7 +42,7 @@ function needsAttention(p: Project): string | null {
   if (!name) return null
   if (p.serverLink === 'gone') return `${name} was deleted on the server. Versions on this machine are kept.`
   if (p.serverLink === 'denied') return `You no longer have access to ${name} on the server. Versions on this machine are kept.`
-  if (p.split) return `Out of sync with ${name} on the server. Nothing is pulled until your versions move on top of the server’s.`
+  if (p.split) return `Out of sync with ${name} on the server. Open the project to choose what to do with your unpushed versions.`
   if (showTagsBanner(p)) return `Tags differ from ${name} on the server. Open the project to choose which to keep.`
   return null
 }

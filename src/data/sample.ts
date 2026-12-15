@@ -6,11 +6,12 @@
  * 1774:2940, 2898:9525 and 2903:8908, with gaps filled so every state is clickable.
  */
 
+/** `name` is the username, first.last, shown everywhere a person appears (design QA I5, Smera 15 Dec). */
 export type Person = { name: string; initials: string }
 
-export const ME: Person = { name: 'Sam Garcia', initials: 'SG' }
-export const ALEX: Person = { name: 'Alex Kim', initials: 'AK' }
-export const PRIYA: Person = { name: 'Priya Shah', initials: 'PS' }
+export const ME: Person = { name: 'sam.garcia', initials: 'SG' }
+export const ALEX: Person = { name: 'alex.kim', initials: 'AK' }
+export const PRIYA: Person = { name: 'priya.shah', initials: 'PS' }
 
 export type RequestedPackage = { name: string; constraint: string }
 
@@ -105,7 +106,8 @@ const withPython312 = (list: RequestedPackage[]) =>
 export function project1History(): Version[] {
   const v1 = [...base]
   const v2 = [...v1, ...reporting]
-  const v3 = [...v2, pkg('scikit-learn', '>=1.5')]
+  // "…pinned numpy below 2.1": the pin is in the packages too (design QA I9).
+  const v3 = [...v2.map((p) => (p.name === 'numpy' ? pkg('numpy', '>=2.0,<2.1') : p)), pkg('scikit-learn', '>=1.5')]
   const v4 = [...v2, pkg('tensorflow', '>=2.16'), pkg('matplotlib', '>=3.9')]
   const v5 = [...v2, pkg('matplotlib', '>=3.9'), pkg('scikit-learn', '>=1.5')]
   const v6 = withPython312([...v5, pkg('requests', '>=2.32')])
@@ -119,7 +121,7 @@ export function project1History(): Version[] {
       ...common, number: 3, id: '91d4a2c', description: 'Added scikit-learn and pinned numpy below 2.1 for the baseline model', ageDays: 104, tags: ['prod', 'gpu'], channels: ['conda-forge'], requested: v3,
       publications: [{ registry: 'ghcr.io', repository: 'example-org/project_1', tag: 'baseline' }],
     },
-    { ...common, number: 4, id: '3e7f0c8', description: 'Added the pytorch channel', ageDays: 23, tags: [], channels: ['conda-forge', 'pytorch'], requested: v4, publications: [] },
+    { ...common, author: ALEX, number: 4, id: '3e7f0c8', description: 'Added the pytorch channel', ageDays: 23, tags: [], channels: ['conda-forge', 'pytorch'], requested: v4, publications: [] },
     {
       ...common, number: 5, id: 'b6a9d13', description: 'Swapped tensorflow for scikit-learn', ageDays: 13, tags: ['stable'], channels: ['conda-forge', 'defaults'], requested: v5,
       publications: [{ registry: 'ghcr.io', repository: 'example-org/project_1', tag: 'stable' }],
@@ -150,15 +152,15 @@ export const INITIAL_PROJECTS: Project[] = [
     name: 'Project_1_copy',
     serverName: 'Project_1',
     path: '/home/user/Project_1_copy',
+    // The same server project as Project_1, so the same versions, IDs, authors, dates and tags (design QA B5): 1–5 here,
+    // "Bumped Python to 3.12" waiting on the server and pulled when the project opens.
     versions: project1History()
-      .slice(0, 2)
-      .map((v, i) => ({ ...v, author: ALEX, tags: i === 1 ? ['stable'] : [], ageDays: 60 - i * 20 })),
-    serverOnly: [
-      { ...project1History()[2], author: ALEX, ageDays: 1, tags: ['latest'], publications: [] },
-    ],
-    serverVersion: 3,
+      .slice(0, 5)
+      .map((v) => ({ ...v, tags: v.number === 5 ? ['stable', 'latest'] : v.tags })),
+    serverOnly: [{ ...project1History()[5], tags: ['latest'] }],
+    serverVersion: 6,
     installedVersion: null,
-    lastInstalledVersion: 2,
+    lastInstalledVersion: 5,
     size: null,
     remotes: ['ghcr.io/nebari-dev'],
   },
@@ -166,7 +168,8 @@ export const INITIAL_PROJECTS: Project[] = [
     id: 'oci-registry',
     name: 'oci_registry',
     path: '/home/user/oci_registry',
-    versions: project1History().map((v) => ({ ...v, publications: [] })),
+    // Pushed 5 days ago, as the Server page says (design QA I9).
+    versions: project1History().map((v) => ({ ...v, publications: [], ...(v.number === 7 ? { ageDays: 5 } : {}) })),
     serverOnly: [],
     serverVersion: 7,
     // An older version is installed, so the list offers Install latest (nebi#739 Q4, option B).
@@ -221,20 +224,24 @@ export function conflictProject1(p: Project): Project {
   }
 }
 
-/** Many server versions after the split, so the decision dialog shows "+ N more". */
+/** Many server versions after the split, so the decision dialog's list scrolls. */
 export function farDivergedProject(p: Project): Project {
   const c = conflictProject1(p)
   const last = c.serverOnly[c.serverOnly.length - 1]
-  const extra: [string, string, Person][] = [
-    ['Added statsmodels', 'b81e3c2', PRIYA],
-    ['Pinned Python to 3.12.7', '4f0a9d7', ALEX],
-    ['Added the bioconda channel', 'e6c215b', ALEX],
+  // Each one changes what its description says, so Compare shows it (design QA I9).
+  const extra: [string, string, Person, (v: Version) => Partial<Version>][] = [
+    ['Added statsmodels', 'b81e3c2', PRIYA, (v) => ({ requested: [...v.requested, pkg('statsmodels', '>=0.14')] })],
+    ['Pinned Python to 3.12.7', '4f0a9d7', ALEX, (v) => ({ requested: v.requested.map((x) => (x.name === 'python' ? pkg('python', '3.12.7') : x)) })],
+    ['Added the bioconda channel', 'e6c215b', ALEX, (v) => ({ channels: [...v.channels, 'bioconda'] })],
   ]
   return {
     ...c,
     serverOnly: [
       ...c.serverOnly,
-      ...extra.map(([description, id, author], i) => ({ ...last, number: last.number + 1 + i, id, description, author, hoursAgo: 0.25 - i * 0.08 })),
+      ...extra.reduce<Version[]>((acc, [description, id, author, change], i) => {
+        const prev = acc.at(-1) ?? last
+        return [...acc, { ...prev, ...change(prev), number: last.number + 1 + i, id, description, author, hoursAgo: 0.25 - i * 0.08 }]
+      }, []),
     ],
   }
 }
@@ -254,9 +261,10 @@ function exampleProject(id: string, name: string, size: string): Project {
  * forecasting: a tag you set was also moved on the server.
  */
 function syncExamples(): Project[] {
+  // Each row installs a different version, so the Projects list rows are easy to tell apart (design QA I9).
   return [
-    conflictProject1(exampleProject('churn-model', 'churn_model', '1.4 GB')),
-    farDivergedProject(exampleProject('pricing-model', 'pricing_model', '2.1 GB')),
+    { ...conflictProject1(exampleProject('churn-model', 'churn_model', '1.4 GB')), installedVersion: 5, lastInstalledVersion: 5 },
+    { ...farDivergedProject(exampleProject('pricing-model', 'pricing_model', '2.1 GB')), installedVersion: 4, lastInstalledVersion: 4 },
     tagConflictProject1(exampleProject('forecasting', 'forecasting', '980 MB')),
   ]
 }
@@ -347,9 +355,11 @@ const LOCK: Record<string, LockEntry> = {
   'python@3.11': { version: '3.11.10', channel: 'conda-forge', size: '30.5 MB', deps: ['openssl', 'libzlib', 'tzdata', 'pip', 'ca-certificates'] },
   'python@3.12': { version: '3.12.7', channel: 'conda-forge', size: '31.2 MB', deps: ['openssl', 'libzlib', 'tzdata', 'pip', 'ca-certificates'] },
   numpy: { version: '2.1.3', channel: 'conda-forge', size: '7.9 MB', deps: ['libopenblas'] },
+  'numpy@2.0': { version: '2.0.2', channel: 'conda-forge', size: '7.8 MB', deps: ['libopenblas'] },
   pandas: { version: '2.2.3', channel: 'conda-forge', size: '14.6 MB', deps: ['python-dateutil', 'pytz'] },
   rich: { version: '13.9.4', channel: 'conda-forge', size: '185 KB', deps: ['markdown-it-py', 'pygments'] },
   polars: { version: '1.9.0', channel: 'conda-forge', size: '28.4 MB' },
+  statsmodels: { version: '0.14.4', channel: 'conda-forge', size: '11.8 MB' },
   seaborn: { version: '0.13.2', channel: 'conda-forge', size: '234 KB', deps: ['matplotlib', 'pandas'] },
   scipy: { version: '1.14.1', channel: 'conda-forge', size: '17.2 MB' },
   matplotlib: { version: '3.9.2', channel: 'conda-forge', size: '7.6 MB', deps: ['pillow', 'fonttools'] },
@@ -378,6 +388,7 @@ const LOCK: Record<string, LockEntry> = {
 
 function lockKey(p: RequestedPackage) {
   if (p.name === 'python') return /3\.1[2-9]/.test(p.constraint) ? 'python@3.12' : 'python@3.11'
+  if (p.name === 'numpy' && p.constraint.includes('<2.1')) return 'numpy@2.0'
   return p.name
 }
 

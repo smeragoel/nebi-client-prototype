@@ -20,7 +20,6 @@
     "VersionRowRedesign": "2940:11386",
     "CreateNewVersion": "3006:11933",
     "CreateNewVersionToml": "3011:11986",
-    "OlderBaseConfirm": "2916:9418",
     "CompareVersions": "2605:25880",
     "PublishModal": "2969:13055",
     "PublishAfterSave": "2922:10106",
@@ -49,7 +48,6 @@
     "SignedInWithToken": "3475:28014",
     "ConnectUnreachable": "3399:27049",
     "SignInExpired": "3401:26625",
-    "NoSignIn": "3401:26915",
     "UnlinkFromServer": "3453:27235",
     "UnlinkConfirm": "3453:27656",
     "FirstPush": "3401:27608",
@@ -74,9 +72,6 @@
     "TagsDifferMany": "3488:31261",
     "TagConflict": "3488:30024",
     "DeleteVersion": "3374:24465",
-    "SyncDiverged": "3369:20717",
-    "SyncDivergedMany": "3373:22853",
-    "SyncTagMoved": "3488:30024",
-    "SyncNewOnServer": "2898:9525"
+    "SyncDivergedMany": "3373:22853"
   }
 }

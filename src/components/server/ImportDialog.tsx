@@ -47,7 +47,8 @@ export function ImportDialog({
     onOpenChange(false)
   }
 
-  const title = kind === 'copy' ? `Import another copy of ${project.name}` : `${andInstall ? 'Import and install' : 'Import'} ${project.name}`
+  // Factual titles with no names (dialog rule; design QA I6): the name is in the field below.
+  const title = kind === 'copy' ? 'Import another copy of this project?' : andInstall ? 'Import and install this project?' : 'Import this project?'
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>

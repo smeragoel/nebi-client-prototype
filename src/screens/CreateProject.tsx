@@ -26,7 +26,7 @@ const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
 /**
  * Figma `01c Create Project` 1811:19075: one page, two bodies, laid out as section rows
  * (2026-09-28 layout pass). `/projects/new` is the form (3006:11876); `?mode=toml` is the
- * pixi.toml editor (3011:11906). Project and "About version 1" are the same in both modes;
+ * pixi.toml editor (3011:11906). Project and "About the first version" are the same in both modes;
  * Environment + Packages become one pixi.toml section.
  * Switching mode carries the entries across; Cancel with entries asks first (2671:8341).
  * After Create the form is replaced in history by the new project, so Back can't submit it twice.
@@ -263,7 +263,7 @@ export default function CreateProject() {
             </FormSection>
           )}
 
-          <FormSection id="about" title="About version 1" intro="Shown in the version list and on the version’s page.">
+          <FormSection id="about" title="About the first version" intro="Shown in the version list and on the version’s page.">
             {/* UX review 04 (3201:14825): the default is pre-filled, editable text, with no helper. */}
             <FormField label="Description" error={descriptionError}>
               <Input ref={descriptionRef} value={description} onChange={(e) => setDescription(e.target.value)} autoComplete="off" />

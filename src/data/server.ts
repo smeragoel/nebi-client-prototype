@@ -47,7 +47,7 @@ export type Connection = {
   expired?: boolean
 }
 
-export const DEFAULT_CONNECTION: Connection = { url: 'nebi.openteams.ai', auth: 'oidc', signedInAs: 'sam@openteams.ai' }
+export const DEFAULT_CONNECTION: Connection = { url: 'nebi.openteams.ai', auth: 'oidc', signedInAs: 'sam.garcia' }
 /**
  * A server with sign-in turned off (Figma 3401:26915). **Parked 2026-12-14:** a server always has sign-in; testing
  * uses a dev-mode sign-in instead. Only `/server?state=no-sign-in` still reaches it; it's off `/screens` and out of Connect.
@@ -60,15 +60,15 @@ export const TAKEN_ON_SERVER = ['sandbox']
 const user = (username: string, initials: string): Principal => ({ kind: 'user', id: username, name: username, initials })
 const group = (name: string, initials: string): Principal => ({ kind: 'group', id: name, name, initials })
 
-export const SAM = user('sam', 'SA')
+export const SAM = user('sam.garcia', 'SG')
 
 /** Everyone who has signed in to the server, so can be shared with. Values from 2510:21781. */
 export const DIRECTORY: Principal[] = [
   SAM,
-  user('alex', 'AL'),
-  user('jordan', 'JO'),
-  user('joaquin', 'JQ'),
-  user('priya', 'PR'),
+  user('alex.kim', 'AK'),
+  user('jordan.lee', 'JL'),
+  user('joaquin.ruiz', 'JR'),
+  user('priya.shah', 'PS'),
   group('team-jatic', 'TJ'),
   group('team-jobs', 'TJ'),
   group('team-nebi', 'TN'),
@@ -80,59 +80,54 @@ const who = (id: string) => DIRECTORY.find((p) => p.id === id)!
 const owner: Grant = { principal: SAM, role: 'owner' }
 
 /**
- * The first four rows are the Figma list (2512:15552). The last three are the local sample
- * projects that already have a server copy, so the two lists agree.
+ * The first four rows are the Figma list (2512:15552). The last two are local sample projects that already have a
+ * server copy, so the two lists agree (canonical sample data, drafts/nebi-sample-data.md, 15 Dec).
  */
 export const INITIAL_SERVER_PROJECTS: ServerProject[] = [
   {
-    id: 'ml-baseline', name: 'ml-baseline', owners: ['alex'], role: 'edit', versionCount: 4,
-    latest: { id: 'a41c9e2', description: 'Pin numpy below 2.1', pushedBy: 'alex', pushedAgo: '2 hours ago' },
-    access: [{ principal: who('alex'), role: 'owner' }, { principal: SAM, role: 'edit' }, { principal: who('team-jatic'), role: 'view' }],
+    id: 'ml-baseline', name: 'ml-baseline', owners: ['alex.kim'], role: 'edit', versionCount: 4,
+    latest: { id: 'a41c9e2', description: 'Pinned numpy below 2.1', pushedBy: 'alex.kim', pushedAgo: '2 hours ago' },
+    access: [{ principal: who('alex.kim'), role: 'owner' }, { principal: SAM, role: 'edit' }, { principal: who('team-jatic'), role: 'view' }],
   },
   {
-    id: 'jatic-cosmos', name: 'jatic-cosmos', owners: ['priya', 'jordan', 'alex', 'morgan'], role: 'view', versionCount: 2,
-    latest: { id: '0c7d5b1', description: 'Add torchvision 0.20', pushedBy: 'priya', pushedAgo: 'yesterday' },
-    access: [{ principal: who('priya'), role: 'owner' }, { principal: who('jordan'), role: 'owner' }, { principal: SAM, role: 'view' }],
+    id: 'jatic-cosmos', name: 'jatic-cosmos', owners: ['priya.shah', 'jordan.lee', 'alex.kim', 'morgan.ellis'], role: 'view', versionCount: 2,
+    latest: { id: '0c7d5b1', description: 'Added torchvision 0.20', pushedBy: 'priya.shah', pushedAgo: 'yesterday' },
+    access: [{ principal: who('priya.shah'), role: 'owner' }, { principal: who('jordan.lee'), role: 'owner' }, { principal: SAM, role: 'view' }],
   },
   {
-    id: 'nebi-chat', name: 'nebi-chat', owners: ['sam'], role: 'owner', versionCount: 7,
-    latest: { id: '5e2b8f0', description: 'Bump Python to 3.12', pushedBy: 'sam', pushedAgo: '3 days ago' },
+    id: 'nebi-chat', name: 'nebi-chat', owners: ['sam.garcia'], role: 'owner', versionCount: 7,
+    latest: { id: '5e2b8f0', description: 'Bumped Python to 3.12', pushedBy: 'sam.garcia', pushedAgo: '3 days ago' },
     access: [owner],
   },
   {
-    id: 'oci-test', name: 'oci-test', owners: ['jordan'], role: 'edit', versionCount: 1,
-    latest: { id: '3638037', description: 'Initial project creation', pushedBy: 'jordan', pushedAgo: '12 Nov' },
-    access: [{ principal: who('jordan'), role: 'owner' }, { principal: who('team-nebi'), role: 'edit' }],
+    id: 'oci-test', name: 'oci-test', owners: ['jordan.lee'], role: 'edit', versionCount: 1,
+    latest: { id: '3638037', description: 'Initial project creation', pushedBy: 'jordan.lee', pushedAgo: '12 Nov' },
+    access: [{ principal: who('jordan.lee'), role: 'owner' }, { principal: who('team-nebi'), role: 'edit' }],
   },
   {
-    id: 'project-1', name: 'Project_1', owners: ['sam'], role: 'owner', versionCount: 6,
-    latest: { id: 'e1b2049', description: 'Bumped Python to 3.12', pushedBy: 'alex', pushedAgo: '3 days ago' },
+    id: 'project-1', name: 'Project_1', owners: ['sam.garcia'], role: 'owner', versionCount: 6,
+    latest: { id: 'e1b2049', description: 'Bumped Python to 3.12', pushedBy: 'alex.kim', pushedAgo: '3 days ago' },
     // Eight shares, in the order they were given, so the share dialog's list scrolls (Figma 2510:20936).
     access: [
       owner,
       { principal: who('team-jatic'), role: 'edit' },
-      { principal: who('alex'), role: 'view' },
-      { principal: who('priya'), role: 'edit' },
+      { principal: who('alex.kim'), role: 'view' },
+      { principal: who('priya.shah'), role: 'edit' },
       { principal: who('ml-platform'), role: 'view' },
-      { principal: who('jordan'), role: 'view' },
+      { principal: who('jordan.lee'), role: 'view' },
       { principal: who('data-science'), role: 'edit' },
-      { principal: who('joaquin'), role: 'view' },
+      { principal: who('joaquin.ruiz'), role: 'view' },
     ],
   },
   {
-    id: 'project-pulled-from-server', name: 'Project_pulled_from_server', owners: ['alex'], role: 'edit', versionCount: 3,
-    latest: { id: '91d4a2c', description: 'Added scikit-learn and pinned numpy below 2.1 for the baseline model', pushedBy: 'alex', pushedAgo: 'yesterday' },
-    access: [{ principal: who('alex'), role: 'owner' }, { principal: SAM, role: 'edit' }, { principal: who('team-nebi'), role: 'view' }],
-  },
-  {
-    id: 'oci-registry', name: 'oci_registry', owners: ['sam'], role: 'owner', versionCount: 7,
-    latest: { id: '7f3d2b1', description: 'Added scipy for the new solver', pushedBy: 'sam', pushedAgo: '5 days ago' },
+    id: 'oci-registry', name: 'oci_registry', owners: ['sam.garcia'], role: 'owner', versionCount: 7,
+    latest: { id: '7f3d2b1', description: 'Added scipy for the new solver', pushedBy: 'sam.garcia', pushedAgo: '5 days ago' },
     access: [owner, { principal: who('team-nebi'), role: 'edit' }],
   },
 ]
 
 /** The signed-in user's username, used to show "you" in Owners and "pushed by". */
-export const ME_USERNAME = 'sam'
+export const ME_USERNAME = 'sam.garcia'
 
 /** "you" for the signed-in user, the username otherwise. */
 export const userLabel = (username: string) => (username === ME_USERNAME ? 'you' : username)
