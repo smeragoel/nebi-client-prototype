@@ -30,7 +30,6 @@ export function FirstPushDialog({
   const { serverProjects, firstPush } = useStore()
   const [taken, setTaken] = useState<string[]>([])
   const [name, setName] = useState(project.name)
-  const count = project.versions.filter((v) => v.number <= upTo).length
   const clean = name.trim()
   const key = clean.toLowerCase()
   const isTaken = (n: string) =>
@@ -70,10 +69,10 @@ export function FirstPushDialog({
               spellCheck={false}
             />
           </FormField>
-          <div className="grid gap-2 text-foreground text-sm">
-            <p>This creates the project on the server with {count === 1 ? '1 version' : `its ${count} versions`}.</p>
-            <p>You’ll be the owner. Only you and server admins can see it until you share it.</p>
-          </div>
+          <p className="text-foreground text-sm">
+            This creates the project on the server with all its versions. You’ll be the owner. Only you and server admins can see
+            it until you share it.
+          </p>
           <DialogFooter>
             <DialogClose render={<Button variant="secondary" />}>Cancel</DialogClose>
             <Button render={<button type="submit" />} disabled={!!error}>
