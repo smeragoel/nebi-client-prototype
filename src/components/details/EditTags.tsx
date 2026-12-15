@@ -8,6 +8,7 @@ import type { Project, Version } from '@/data/sample'
 import { cn } from '@/lib/utils'
 import { useStore } from '@/state/store'
 import { AUTO_TAG } from './sync'
+import { VersionRef } from './VersionRef'
 
 type Option = { kind: 'tag'; tag: string; checked: boolean; on: Version | null } | { kind: 'add'; tag: string }
 
@@ -111,7 +112,12 @@ export function EditTags({ project, version: v }: { project: Project; version: V
                     >
                       <span className="flex min-w-0 flex-1 items-baseline gap-2">
                         <span className="shrink-0 font-medium text-foreground">{o.tag}</span>
-                        {!o.checked && o.on && <span className="truncate text-muted-foreground">on {o.on.description}</span>}
+                        {!o.checked && o.on && (
+                          <span className="flex min-w-0 items-baseline gap-1 text-muted-foreground">
+                            <span className="shrink-0">on</span>
+                            <VersionRef version={o.on} plain truncate />
+                          </span>
+                        )}
                       </span>
                       <span className="flex size-4 shrink-0 items-center justify-center">{o.checked && <Check className="size-4" aria-hidden />}</span>
                     </button>

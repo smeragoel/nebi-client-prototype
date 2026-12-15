@@ -19,8 +19,8 @@ const STATUS_CLASS: Record<JobStatus, string> = {
 }
 
 /**
- * A job's name: its type, then the version it acts on as description + ID (decisions 2026-12-14),
- * e.g. "Install **Added scipy** `7f3d2b1`". Jobs on several versions are named by type only.
+ * A job's name: its type, then the version it acts on, named as everywhere else (VersionRef, decisions 2026-12-15),
+ * e.g. "Install **“Added scipy” (7f3d2b1)**". Jobs on several versions are named by type only.
  */
 export function JobName({ job }: { job: Job }) {
   const { projects } = useStore()

@@ -13,6 +13,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 import { failedInstall } from '@/data/jobs'
 import type { Project, Version } from '@/data/sample'
 import { newestLocal, showTagsBanner } from '@/components/details/sync'
+import { VersionRef } from '@/components/details/VersionRef'
 import { notBuilt, type Scenario, useStore } from '@/state/store'
 
 type SortKey = 'name' | 'version' | 'environment' | 'size' | 'serverProject' | 'status'
@@ -318,7 +319,7 @@ function ProjectRow({ project: p, onUninstall }: { project: Project; onUninstall
               Install latest
             </TooltipTrigger>
             <TooltipContent side="bottom">
-              Installs “{latest.description}”. Replaces “{installed.description}” on disk.
+              Installs <VersionRef version={latest} />. Replaces <VersionRef version={installed} /> on disk.
             </TooltipContent>
           </Tooltip>
         ) : installed ? (

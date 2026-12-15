@@ -6,7 +6,7 @@ import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
-import { type Project, resolve, type Version } from '@/data/sample'
+import { type Project, resolve, type Version, versionName } from '@/data/sample'
 import { cn } from '@/lib/utils'
 import { useStore } from '@/state/store'
 
@@ -74,14 +74,14 @@ export default function CompareVersions() {
   // carry the same words as their rows ("Not downloaded", "Not pushed"; Smera, 2026-12-14).
   const label = (n: number) => {
     const v = all.find((x) => x.number === n)
-    const name = v ? `${v.description || 'Version'} · ${v.id}` : String(n)
+    const name = v ? versionName(v) : String(n)
     const notes = [
       project.installedVersion === n && 'installed',
       serverLatest === n && 'latest on server',
       v?.state === 'server-only' && 'not downloaded',
       v?.state === 'not-pushed' && 'not pushed',
     ].filter(Boolean)
-    return notes.length ? `${name} (${notes.join(', ')})` : name
+    return notes.length ? `${name} · ${notes.join(', ')}` : name
   }
 
   return (
