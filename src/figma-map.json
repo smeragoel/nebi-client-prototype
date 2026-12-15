@@ -4,6 +4,8 @@
   "screens": {
     "ProjectsList": "1774:2940",
     "NeedsAttention": "3397:28512",
+    "OlderInstalledOnPurpose": "3519:76242",
+    "NewerAfterOlderInstalled": "3519:76552",
     "EmptyNotConnected": "1774:15524",
     "EmptyConnected": "2314:9604",
     "NewProjectMenu": "2310:19662",

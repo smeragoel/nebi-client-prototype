@@ -301,9 +301,10 @@ function ProjectRow({ project: p, onUninstall }: { project: Project; onUninstall
         )}
       </TableCell>
 
-      {/* nebi#739 Q4, option B: a newer version than the installed one makes the action Install latest. */}
+      {/* nebi#739 Q4, option B: a newer version than the installed one makes the action Install latest. After an older
+          version was installed on purpose, it waits for a version newer than the newest at that moment (15 Dec). */}
       <TableCell className="h-10 py-2">
-        {installed && installed.number < latest.number ? (
+        {installed && installed.number < latest.number && latest.number > (p.newestWhenOlderInstalled ?? 0) ? (
           <Tooltip>
             <TooltipTrigger
               render={

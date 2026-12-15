@@ -78,6 +78,11 @@ export type Project = {
   installedVersion: number | null
   /** Shown muted with a history icon when nothing is installed. */
   lastInstalledVersion: number | null
+  /**
+   * The newest version at the moment an older one was installed on purpose (nebi#739 Q4, 15 Dec). The Projects list
+   * hides Install latest until a version newer than this one exists. Installing the newest clears it.
+   */
+  newestWhenOlderInstalled?: number | null
   /** Size on disk. Stored per project, not per version. */
   size: string | null
   remotes: string[]
@@ -441,4 +446,20 @@ platforms = [${v.platforms.map((p) => `"${p}"`).join(', ')}]
 [dependencies]
 ${conda}
 ${pypi ? `\n[pypi-dependencies]\n${pypi}\n` : ''}`
+}
+
+/**
+ * oci_registry after its person installed version 5 on purpose while 6 was the newest (nebi#739 Q4, Figma IL3
+ * 3519:76242): the Projects list shows Uninstall, not Install latest. Version 7 isn't here yet, so 6 is the newest.
+ */
+export function olderInstalledOciRegistry(p: Project): Project {
+  return { ...p, versions: p.versions.filter((v) => v.number <= 6).map((v) => (v.number === 6 ? { ...v, tags: ['latest'] } : v)), serverVersion: 6, installedVersion: 5, lastInstalledVersion: 5, newestWhenOlderInstalled: 6 }
+}
+
+/**
+ * Then version 7 arrives, newer than the 6 that was the newest at that moment (Figma IL4 3519:76552): Install latest
+ * comes back.
+ */
+export function newerAfterOlderOciRegistry(p: Project): Project {
+  return { ...p, installedVersion: 5, lastInstalledVersion: 5, newestWhenOlderInstalled: 6 }
 }

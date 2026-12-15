@@ -1,10 +1,10 @@
 import { createContext, type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { AUTO_TAG, unpushed } from '@/components/details/sync'
+import { AUTO_TAG, newestLocal, unpushed } from '@/components/details/sync'
 import { toast } from '@/components/ui/toast'
 import { installLines, isActive, type Job, JOB_TYPE_LABEL, type JobType, lockLines, restoreLines, sampleJobs, SANDBOX_INSTALL_ERROR, sandboxDownloadLines, sandboxErrorLines } from '@/data/jobs'
 import { VersionRef } from '@/components/details/VersionRef'
-import { conflictProject1, INITIAL_PROJECTS, ME, newVersionId, type Project, project1History, type Publication, publicationRef, resolve, tagConflictProject1, tagsDifferManyProject1, tagsDifferProject1, tagsNotPushedProject1, type Version } from '@/data/sample'
+import { conflictProject1, INITIAL_PROJECTS, ME, newerAfterOlderOciRegistry, newVersionId, olderInstalledOciRegistry, type Project, project1History, type Publication, publicationRef, resolve, tagConflictProject1, tagsDifferManyProject1, tagsDifferProject1, tagsNotPushedProject1, type Version } from '@/data/sample'
 import { type Connection, DEFAULT_CONNECTION, INITIAL_SERVER_PROJECTS, type Principal, type Role, SAM, type ServerProject } from '@/data/server'
 import type { ProjectDraft } from '@/lib/toml'
 
@@ -20,7 +20,7 @@ export type NewProjectDraft = ProjectDraft & Pick<Version, 'tags' | 'description
 export type VersionDraft = Pick<Version, 'channels' | 'platforms' | 'requested' | 'tags' | 'description'> & { base: number }
 
 /** Sample-data setups reachable from /screens, for states the default data can't show. */
-export type Scenario = 'default' | 'empty-not-connected' | 'empty-connected' | 'conflict' | 'tag-conflict' | 'tags-not-pushed' | 'tags-differ' | 'tags-differ-many'
+export type Scenario = 'default' | 'empty-not-connected' | 'empty-connected' | 'conflict' | 'tag-conflict' | 'tags-not-pushed' | 'tags-differ' | 'tags-differ-many' | 'older-installed' | 'newer-after-older'
 
 type Store = {
   projects: Project[]
@@ -234,11 +234,17 @@ export function StoreProvider({ children }: { children: ReactNode }) {
             log: [...j.log, ...j.pending, 'Environment installed successfully'],
             pending: [],
           }))
-          update(projectId, () => ({
-            installedVersion: version,
-            lastInstalledVersion: version,
-            size: SIZE_AFTER_INSTALL[projectId] ?? estimateSize(find(projectId), version),
-          }))
+          update(projectId, (x) => {
+            // nebi#739 Q4 (15 Dec): installing a version that isn't the newest is on purpose, so remember the newest;
+            // the Projects list hides Install latest until something newer than that arrives.
+            const newest = newestLocal(x)
+            return {
+              installedVersion: version,
+              lastInstalledVersion: version,
+              newestWhenOlderInstalled: version < newest ? newest : null,
+              size: SIZE_AFTER_INSTALL[projectId] ?? estimateSize(find(projectId), version),
+            }
+          })
           if (opts?.toast === false) {
             setInstallDone({ projectId, version, jobId })
             timers.current.push(window.setTimeout(() => setInstallDone(null), INSTALL_DONE_MS))
@@ -489,8 +495,13 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     setInstallDone(null)
     setJustCreated(null)
     const withP1 = (f: (p: Project) => Project) => INITIAL_PROJECTS.map((p) => (p.id === 'project-1' ? f(p) : p))
+    const withOci = (f: (p: Project) => Project) => INITIAL_PROJECTS.map((p) => (p.id === 'oci-registry' ? f(p) : p))
     const next =
-      scenario === 'conflict'
+      scenario === 'older-installed'
+        ? withOci(olderInstalledOciRegistry)
+        : scenario === 'newer-after-older'
+          ? withOci(newerAfterOlderOciRegistry)
+          : scenario === 'conflict'
         ? withP1(conflictProject1)
         : scenario === 'tag-conflict'
           ? withP1(tagConflictProject1)
@@ -694,6 +705,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
             serverVersion: lastServer,
             installedVersion: x.installedVersion != null ? renumber.get(x.installedVersion) ?? x.installedVersion : null,
             lastInstalledVersion: x.lastInstalledVersion != null ? renumber.get(x.lastInstalledVersion) ?? x.lastInstalledVersion : null,
+            newestWhenOlderInstalled: x.newestWhenOlderInstalled != null ? renumber.get(x.newestWhenOlderInstalled) ?? x.newestWhenOlderInstalled : null,
           }))
           navigate(`/projects/${projectId}?v=${keepNewest}`, { replace: true })
           if (!opts.push) {

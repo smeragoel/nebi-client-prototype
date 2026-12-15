@@ -8,6 +8,8 @@ const FIGMA_FILE = `https://www.figma.com/design/${figmaMap.fileKey}/Nebi-UI`
 const screens: { name: keyof typeof figmaMap.screens; label: string; path?: string }[] = [
   { name: 'ProjectsList', label: 'Projects list', path: '/?scenario=default' },
   { name: 'NeedsAttention', label: 'Projects list: Project_1 needs attention (out of sync)', path: '/?scenario=conflict' },
+  { name: 'OlderInstalledOnPurpose', label: 'Projects list: an older version installed on purpose, no Install latest (oci_registry)', path: '/?scenario=older-installed' },
+  { name: 'NewerAfterOlderInstalled', label: 'Projects list: a newer version arrived after that, Install latest is back (oci_registry)', path: '/?scenario=newer-after-older' },
   { name: 'EmptyNotConnected', label: 'Projects list: empty, not connected to a server', path: '/?scenario=empty-not-connected' },
   { name: 'EmptyConnected', label: 'Projects list: empty, connected to a server', path: '/?scenario=empty-connected' },
   { name: 'NewProjectMenu', label: 'New project split button', path: '/' },
