@@ -52,6 +52,8 @@
     "UnlinkConfirm": "3453:27656",
     "FirstPush": "3401:27608",
     "FirstPushNameTaken": "3401:27678",
+    "FirstPushNameChanged": "3493:70277",
+    "FirstPushNoName": "3493:70311",
     "ShareDialog": "2510:20936",
     "ShareRoleMenu": "2510:21589",
     "ShareAdding": "2510:21781",
